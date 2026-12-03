@@ -17,12 +17,6 @@ public interface PondStockRepository extends JpaRepository<PondStock, UUID> {
 
     List<PondStock> findByPondId(UUID pondId);
 
-    /**
-     * Locks the (pond, species) stock row so concurrent mortality records
-     * and growth samples on the same pond + species serialize. Mortality
-     * decrements {@code quantity}, growth sampling updates
-     * {@code average_weight_g}, both under this lock.
-     */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT s FROM PondStock s WHERE s.pondId = :pondId AND s.species = :species")
     Optional<PondStock> findByPondIdAndSpeciesForUpdate(

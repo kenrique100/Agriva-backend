@@ -1,5 +1,6 @@
 package com.agriva.fishery.model.entity;
 
+import com.agriva.fishery.model.enums.PondType;
 import com.agriva.shared.models.entity.AuditableEntity;
 import jakarta.persistence.*;
 import lombok.*;
@@ -25,6 +26,10 @@ public class Pond extends AuditableEntity {
 
     @Column(nullable = false, length = 100)
     private String name;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "pond_type", length = 30)
+    private PondType pondType;
 
     @Column(length = 255)
     private String location;

@@ -39,8 +39,6 @@ public class MortalityServiceImpl implements MortalityService {
         Pond pond = pondRepository.findByIdAndFarmIdLive(pondId, farmId)
                 .orElseThrow(() -> new PondNotFoundException("Pond not found with ID: " + pondId));
 
-        // Lock the matching (pond, species) stock row — deterministic, so
-        // concurrent mortalities on the same pond + species serialize.
         PondStock stock = stockRepository
                 .findByPondIdAndSpeciesForUpdate(pond.getId(), request.getSpecies())
                 .orElseThrow(() -> new BusinessException(

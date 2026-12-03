@@ -41,9 +41,14 @@ public class PondServiceImpl implements PondService {
             throw new BusinessException("Pond with this name already exists");
         }
 
+        if (request.getPondType() == null) {
+            throw new BusinessException("Pond type is required");
+        }
+
         Pond pond = Pond.builder()
                 .farmId(farmId)
                 .name(request.getName().trim())
+                .pondType(request.getPondType())
                 .location(request.getLocation())
                 .surfaceAreaM2(request.getSurfaceAreaM2())
                 .depthM(request.getDepthM())
@@ -52,7 +57,8 @@ public class PondServiceImpl implements PondService {
                 .build();
 
         Pond saved = pondRepository.save(pond);
-        log.info("Pond {} created for farm {} (name='{}')", saved.getId(), farmId, saved.getName());
+        log.info("Pond {} created for farm {} (name='{}', type={})",
+                saved.getId(), farmId, saved.getName(), saved.getPondType());
         return mapper.toResponse(saved);
     }
 
@@ -81,12 +87,15 @@ public class PondServiceImpl implements PondService {
         }
 
         pond.setName(request.getName().trim());
+        if (request.getPondType() != null) {
+            pond.setPondType(request.getPondType());
+        }
         pond.setLocation(request.getLocation());
         pond.setSurfaceAreaM2(request.getSurfaceAreaM2());
         pond.setDepthM(request.getDepthM());
 
         Pond saved = pondRepository.save(pond);
-        log.info("Pond {} updated for farm {}", id, farmId);
+        log.info("Pond {} updated for farm {} (type={})", id, farmId, saved.getPondType());
         return mapper.toResponse(saved);
     }
 
@@ -123,7 +132,7 @@ public class PondServiceImpl implements PondService {
     @Override
     @Transactional(readOnly = true)
     public List<PondStockResponse> getStock(UUID pondId, UUID farmId) {
-        loadPond(pondId, farmId); // access check
+        loadPond(pondId, farmId);
         return pondStockRepository.findByPondId(pondId).stream()
                 .map(mapper::toStockResponse)
                 .collect(Collectors.toList());

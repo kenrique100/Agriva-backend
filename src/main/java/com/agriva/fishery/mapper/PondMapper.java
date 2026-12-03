@@ -2,6 +2,7 @@ package com.agriva.fishery.mapper;
 
 import com.agriva.fishery.model.dto.response.PondResponse;
 import com.agriva.fishery.model.dto.response.PondStockResponse;
+import com.agriva.fishery.model.dto.response.PondTypeInfoResponse;
 import com.agriva.fishery.model.entity.Pond;
 import com.agriva.fishery.model.entity.PondStock;
 import org.springframework.stereotype.Component;
@@ -15,17 +16,19 @@ import java.util.stream.Collectors;
 @Component
 public class PondMapper {
 
-    /** List view — no stock summary (avoids N+1). */
+    /** List view - no stock summary (avoids N+1). */
     public PondResponse toResponse(Pond pond) {
         return toResponse(pond, null);
     }
 
-    /** Detail view — with stock summary. */
+    /** Detail view - with stock summary. */
     public PondResponse toResponse(Pond pond, PondResponse.StockSummary stock) {
         return PondResponse.builder()
                 .id(pond.getId())
                 .farmId(pond.getFarmId())
                 .name(pond.getName())
+                .pondType(pond.getPondType())
+                .pondTypeInfo(PondTypeInfoResponse.from(pond.getPondType()))
                 .location(pond.getLocation())
                 .surfaceAreaM2(pond.getSurfaceAreaM2())
                 .depthM(pond.getDepthM())
@@ -48,12 +51,6 @@ public class PondMapper {
                 .build();
     }
 
-    /**
-     * Aggregates a pond's per-species stock rows into one summary:
-     * total headcount, species list ordered by headcount desc then name asc
-     * (so the dominant species appears first), weighted average weight,
-     * and the stage held by the largest group.
-     */
     public PondResponse.StockSummary toStockSummary(List<PondStock> stocks) {
         if (stocks == null || stocks.isEmpty()) return null;
 
@@ -72,7 +69,6 @@ public class PondMapper {
                 .map(Map.Entry::getKey)
                 .toList();
 
-        // Weighted average: sum(avgG * qty) / sum(qty), only over rows that have avgG.
         BigDecimal weightedSum = BigDecimal.ZERO;
         long weightedQty = 0L;
         for (PondStock s : stocks) {

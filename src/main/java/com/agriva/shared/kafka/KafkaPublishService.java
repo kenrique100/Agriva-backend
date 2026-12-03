@@ -7,23 +7,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.stereotype.Service;
 
-/**
- * Serializes the payload via the KafkaTemplate's configured JsonSerializer.
- *
- * <p>DO NOT pre-serialize the payload to byte[] here. The producer factory
- * (KafkaProducerConfig) builds its ProducerFactory from
- * KafkaProperties.buildProducerProperties(), which picks up
- * spring.kafka.producer.value-serializer=JsonSerializer from
- * application.yml / application-docker.yml. That JsonSerializer performs
- * the one-and-only JSON encode.
- *
- * <p>Pre-serializing here causes double-encoding: the JsonSerializer receives
- * a byte[] and Jackson encodes it as a base64 JSON string, so the wire
- * format is {"eyJzdWIi..."} — a base64 string, not the expected JSON object.
- * The consumer's JsonDeserializer then throws MismatchedInputException,
- * ErrorHandlingDeserializer marks the record as failed, and DefaultErrorHandler
- * routes it to DLQ without ever invoking the listener.
- */
 @Service
 @RequiredArgsConstructor
 @Slf4j

@@ -8,11 +8,6 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.UUID;
 
-/**
- * Immutable log of one mortality event. Side effect on {@link PondStock}
- * is applied by {@code MortalityService} in the same transaction, under a
- * PESSIMISTIC_WRITE lock on the (pond, species) row.
- */
 @Entity
 @Table(name = "mortality_record")
 @Data
