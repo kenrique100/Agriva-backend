@@ -24,7 +24,13 @@ import com.agriva.feeding.repository.FormulationTemplateLineRepository;
 import com.agriva.feeding.repository.FormulationTemplateRepository;
 import com.agriva.feeding.service.ForecastService;
 import com.agriva.feeding.utils.IngredientCrudeProteinResolver;
+import com.agriva.fishery.model.entity.Pond;
+import com.agriva.fishery.model.entity.PondStock;
+import com.agriva.fishery.repository.GrowthSampleRepository;
+import com.agriva.fishery.repository.PondRepository;
+import com.agriva.fishery.repository.PondStockRepository;
 import com.agriva.shared.exception.BusinessException;
+import com.agriva.shared.exception.PondNotFoundException;
 import com.agriva.shared.exception.ResourceNotFoundException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
@@ -35,6 +41,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -60,11 +68,17 @@ public class ForecastServiceImpl implements ForecastService {
     private final FeedBatchRepository feedBatchRepository;
     private final FormulationRepository formulationRepository;
     private final ForecastProduceService forecastProduceService;
+    private final PondRepository pondRepository;
+    private final PondStockRepository pondStockRepository;
+    private final GrowthSampleRepository growthSampleRepository;
 
     @Override
     @Transactional
     public DemandForecastResponse createForecast(DemandForecastRequest request,
                                                  UUID farmId, UUID userId) {
+        // numberOfHead or initialWeightKg is null.
+        prefillFromPond(request, farmId);
+
         if (request.getTargetWeightKg().compareTo(request.getInitialWeightKg()) <= 0) {
             throw new BusinessException("Target weight must be greater than initial weight");
         }
@@ -91,6 +105,7 @@ public class ForecastServiceImpl implements ForecastService {
 
         DemandForecast forecast = DemandForecast.builder()
                 .farmId(farmId)
+                .pondId(request.getPondId())
                 .species(request.getSpecies())
                 .numberOfHead(request.getNumberOfHead())
                 .initialWeightKg(request.getInitialWeightKg())
@@ -114,9 +129,9 @@ public class ForecastServiceImpl implements ForecastService {
         stageRepository.saveAll(stages);
 
         log.info("Forecast {} created for farm {} (species={}, algorithm={}, "
-                        + "template={}, totalFeedKg={}, computedCp={})",
+                        + "template={}, pond={}, totalFeedKg={}, computedCp={})",
                 saved.getId(), farmId, saved.getSpecies(), saved.getAlgorithmVersion(),
-                resolvedTemplateId, saved.getTotalFeedKg(), computedCp);
+                resolvedTemplateId, saved.getPondId(), saved.getTotalFeedKg(), computedCp);
 
         return mapper.toResponse(saved, stages);
     }
@@ -127,7 +142,6 @@ public class ForecastServiceImpl implements ForecastService {
         Page<DemandForecast> page = forecastRepository.findByFarmIdLive(farmId, pageable);
         if (page.isEmpty()) return page.map(f -> mapper.toResponse(f, List.of()));
 
-        // B9: batch-load stages for the whole page.
         List<UUID> ids = page.getContent().stream().map(DemandForecast::getId).toList();
         Map<UUID, List<DemandForecastStage>> stagesByForecast =
                 stageRepository.findByForecastIdInOrderByForecastIdAscStageIndexAsc(ids)
@@ -170,6 +184,8 @@ public class ForecastServiceImpl implements ForecastService {
 
         assertForecastNotReferenced(id, farmId, "edit");
 
+        prefillFromPond(request, farmId);
+
         if (request.getTargetWeightKg().compareTo(request.getInitialWeightKg()) <= 0) {
             throw new BusinessException(
                     "Target weight must be greater than initial weight");
@@ -204,6 +220,7 @@ public class ForecastServiceImpl implements ForecastService {
         forecast.setWaterTemperatureC(request.getWaterTemperatureC());
         forecast.setTargetCpValue(request.getTargetCpValue());
         forecast.setFormulaTemplateId(resolvedTemplateId);
+        forecast.setPondId(request.getPondId());
         forecast.setTotalFeedKg(result.totalFeedKg());
         forecast.setTotalDays(result.totalDays());
         forecast.setAverageDailyFeedKg(result.averageDailyFeedKg());
@@ -218,10 +235,10 @@ public class ForecastServiceImpl implements ForecastService {
         stageRepository.saveAll(stages);
 
         log.info("Forecast {} updated for farm {} (by={}, species={}, algorithm={}, "
-                        + "template={}, totalFeedKg={}, computedCp={})",
+                        + "template={}, pond={}, totalFeedKg={}, computedCp={})",
                 saved.getId(), farmId, userId, saved.getSpecies(),
                 saved.getAlgorithmVersion(), resolvedTemplateId,
-                saved.getTotalFeedKg(), computedCp);
+                saved.getPondId(), saved.getTotalFeedKg(), computedCp);
 
         return mapper.toResponse(saved, stages);
     }
@@ -251,6 +268,52 @@ public class ForecastServiceImpl implements ForecastService {
             String idempotencyKey) {
         return forecastProduceService.produceFeedFromForecast(
                 forecastId, request, farmId, userId, idempotencyKey);
+    }
+
+    private void prefillFromPond(DemandForecastRequest request, UUID farmId) {
+        if (request.getPondId() == null) return;
+
+        Pond pond = pondRepository.findByIdAndFarmIdLive(request.getPondId(), farmId)
+                .orElseThrow(() -> new PondNotFoundException(
+                        "Pond not found on this farm: " + request.getPondId()));
+
+        // If both are already provided, just validate the pond exists.
+        if (request.getNumberOfHead() != null && request.getInitialWeightKg() != null) {
+            return;
+        }
+
+        List<PondStock> stocks = pondStockRepository.findByPondId(pond.getId());
+
+        if (request.getNumberOfHead() == null) {
+            long headcount = stocks.stream()
+                    .mapToLong(s -> s.getQuantity() == null ? 0L : s.getQuantity())
+                    .sum();
+            if (headcount <= 0L) {
+                throw new BusinessException(
+                        "Pond '" + pond.getName() + "' has no live stock — "
+                                + "provide numberOfHead explicitly or stock the pond first");
+            }
+            request.setNumberOfHead(headcount);
+            log.info("Prefilled numberOfHead={} for forecast from pond {}",
+                    headcount, pond.getId());
+        }
+
+        if (request.getInitialWeightKg() == null) {
+            String species = request.getSpecies() == null ? "" : request.getSpecies();
+            BigDecimal avgGrams = growthSampleRepository
+                    .findLatestAverageWeightAtOrBefore(pond.getId(), species, LocalDate.now())
+                    .orElse(null);
+            if (avgGrams == null) {
+                throw new BusinessException(
+                        "No growth sample for species '" + species
+                                + "' on pond '" + pond.getName() + "' — "
+                                + "provide initialWeightKg explicitly or record a sample first");
+            }
+            BigDecimal avgKg = avgGrams.divide(BigDecimal.valueOf(1000), 4, RoundingMode.HALF_UP);
+            request.setInitialWeightKg(avgKg);
+            log.info("Prefilled initialWeightKg={} for forecast from pond {} ({} sample)",
+                    avgKg, pond.getId(), species);
+        }
     }
 
     private UUID resolveOrAttachDefaultTemplate(UUID farmId,

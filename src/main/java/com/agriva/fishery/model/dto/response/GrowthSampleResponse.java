@@ -1,5 +1,6 @@
 package com.agriva.fishery.model.dto.response;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -14,6 +15,7 @@ import java.util.UUID;
 @Builder
 @NoArgsConstructor
 @AllArgsConstructor
+@JsonInclude(JsonInclude.Include.NON_NULL)
 public class GrowthSampleResponse {
     private UUID id;
     private UUID farmId;
@@ -23,5 +25,7 @@ public class GrowthSampleResponse {
     private Integer sampleSize;
     private LocalDate sampledAt;
     private UUID recordedByUserId;
+    private String recordedByName;
     private LocalDateTime createdAt;
+    private String stage;
 }

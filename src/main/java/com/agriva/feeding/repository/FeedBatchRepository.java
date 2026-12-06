@@ -8,6 +8,8 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -29,4 +31,14 @@ public interface FeedBatchRepository extends JpaRepository<FeedBatch, UUID> {
             "WHERE b.idempotencyKey = :key AND b.farmId = :farmId")
     Optional<FeedBatch> findByIdempotencyKeyAndFarmId(
             @Param("key") String idempotencyKey, @Param("farmId") UUID farmId);
+
+    @Query("SELECT CASE WHEN SUM(b.producedKg) > 0 " +
+            "THEN SUM(b.costTotal) / SUM(b.producedKg) ELSE NULL END " +
+            "FROM FeedBatch b " +
+            "WHERE b.farmId = :farmId " +
+            "AND b.productionDate BETWEEN :from AND :to")
+    BigDecimal averageCostPerKgInRange(
+            @Param("farmId") UUID farmId,
+            @Param("from") LocalDate from,
+            @Param("to") LocalDate to);
 }

@@ -1,7 +1,9 @@
 package com.agriva.finance.repository;
 
 import com.agriva.finance.model.entity.Income;
+import com.agriva.shared.models.enums.Currency;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
@@ -50,6 +52,7 @@ public interface IncomeRepository extends JpaRepository<Income, UUID> {
     @Query("SELECT i FROM Income i WHERE i.farmId = :farmId " +
             "AND i.transactionId IS NULL AND i.deletedAt IS NULL")
     List<Income> findByFarmIdAndTransactionIdIsNull(@Param("farmId") UUID farmId);
+
 
     @Query("SELECT CASE WHEN COUNT(i) > 0 THEN TRUE ELSE FALSE END FROM Income i " +
             "WHERE i.farmId = :farmId AND i.amountReceived = :amountReceived " +
@@ -103,6 +106,37 @@ public interface IncomeRepository extends JpaRepository<Income, UUID> {
     default BigDecimal sumAmountByFarmIdOrZero(UUID farmId) {
         BigDecimal v = sumAmountByFarmId(farmId);
         return v == null ? BigDecimal.ZERO : v;
+    }
+
+    @Query("SELECT COALESCE(SUM(i.amountReceived), 0) FROM Income i " +
+            "WHERE i.farmId = :farmId AND i.pondId = :pondId " +
+            "AND i.deletedAt IS NULL AND i.incomeDate BETWEEN :from AND :to")
+    BigDecimal sumAmountReceivedByFarmAndPondInRange(
+            @Param("farmId") UUID farmId,
+            @Param("pondId") UUID pondId,
+            @Param("from") LocalDate from,
+            @Param("to") LocalDate to);
+
+    @Query("SELECT COUNT(i) FROM Income i " +
+            "WHERE i.farmId = :farmId AND i.pondId = :pondId " +
+            "AND i.deletedAt IS NULL AND i.incomeDate BETWEEN :from AND :to")
+    long countByFarmAndPondInRange(
+            @Param("farmId") UUID farmId,
+            @Param("pondId") UUID pondId,
+            @Param("from") LocalDate from,
+            @Param("to") LocalDate to);
+
+    @Query("SELECT i.currency FROM Income i " +
+            "WHERE i.farmId = :farmId AND i.pondId = :pondId AND i.deletedAt IS NULL " +
+            "ORDER BY i.createdAt DESC")
+    List<Currency> findCurrenciesForFarmAndPond(
+            @Param("farmId") UUID farmId,
+            @Param("pondId") UUID pondId,
+            Pageable pageable);
+
+    default Optional<String> findFirstCurrencyForFarmAndPond(UUID farmId, UUID pondId) {
+        return findCurrenciesForFarmAndPond(farmId, pondId, PageRequest.of(0, 1))
+                .stream().findFirst().map(Enum::name);
     }
 
     @Query("SELECT i.receipt FROM Income i " +

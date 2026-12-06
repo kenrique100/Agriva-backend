@@ -118,7 +118,6 @@ public class CropManagementServiceImpl implements CropManagementService {
                 continue;
             }
             try {
-                // FIX: Direct repository access avoids bypassing the @Transactional proxy
                 if (fieldRepo.existsByFarmIdAndName(farmId, row.request().getName())) {
                     throw new BusinessException("Field with this name already exists");
                 }
@@ -308,7 +307,6 @@ public class CropManagementServiceImpl implements CropManagementService {
                 cropCycleProducer.publish(new CropCycleSubmissionEvent(
                         submissionId, farmId, userId, email, payload, LocalDateTime.now()));
 
-                // FIX: Only increment queued. The Kafka consumer will handle creation.
                 response.setQueued(response.getQueued() + 1);
                 response.getResults().add(new CropBulkUploadResponse.RowResult(
                         row.rowNumber(), submissionId.toString(), "QUEUED", null));

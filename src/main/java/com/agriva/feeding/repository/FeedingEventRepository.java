@@ -10,6 +10,7 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -49,8 +50,18 @@ public interface FeedingEventRepository extends JpaRepository<FeedingEvent, UUID
             @Param("farmId") UUID farmId,
             @Param("consumerType") ConsumerType consumerType,
             @Param("consumerId") UUID consumerId,
-            @Param("from") java.time.LocalDate from,
-            @Param("to") java.time.LocalDate to);
+            @Param("from") LocalDate from,
+            @Param("to") LocalDate to);
+
+    @Query("SELECT COALESCE(SUM(e.quantityKg), 0) FROM FeedingEvent e " +
+            "WHERE e.farmId = :farmId " +
+            "  AND e.consumerType = :consumerType " +
+            "  AND e.fedAt BETWEEN :from AND :to")
+    BigDecimal sumQuantityKgByFarmInRange(
+            @Param("farmId") UUID farmId,
+            @Param("consumerType") ConsumerType consumerType,
+            @Param("from") LocalDate from,
+            @Param("to") LocalDate to);
 
     @Query("SELECT e.fedAt, SUM(e.quantityKg), COUNT(e) FROM FeedingEvent e " +
             "WHERE e.farmId = :farmId " +
@@ -63,6 +74,6 @@ public interface FeedingEventRepository extends JpaRepository<FeedingEvent, UUID
             @Param("farmId") UUID farmId,
             @Param("consumerType") ConsumerType consumerType,
             @Param("consumerId") UUID consumerId,
-            @Param("from") java.time.LocalDate from,
-            @Param("to") java.time.LocalDate to);
+            @Param("from") LocalDate from,
+            @Param("to") LocalDate to);
 }

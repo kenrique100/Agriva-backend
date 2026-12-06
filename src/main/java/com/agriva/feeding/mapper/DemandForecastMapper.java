@@ -45,6 +45,7 @@ public class DemandForecastMapper {
                 .waterTemperatureC(f.getWaterTemperatureC())
                 .targetCpValue(f.getTargetCpValue())
                 .formulaTemplateId(f.getFormulaTemplateId())
+                .pondId(f.getPondId())
                 .totalFeedKg(f.getTotalFeedKg())
                 .totalDays(f.getTotalDays())
                 .averageDailyFeedKg(f.getAverageDailyFeedKg())

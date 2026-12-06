@@ -70,6 +70,7 @@ public class TaskServiceImpl implements TaskService {
         Task t = Task.builder()
                 .farmId(farmId)
                 .personnelId(p.getId())
+                .pondId(req.getPondId())
                 .title(req.getTitle())
                 .description(req.getDescription())
                 .deadline(req.getDeadline())
@@ -147,9 +148,6 @@ public class TaskServiceImpl implements TaskService {
     public TaskResponse update(UUID id, TaskUpdateRequest req, UUID farmId) {
         Task t = load(id, farmId);
 
-        // Defensive: after Stage 5, no row reaches this service with CANCELLED
-        // status (the transition hard-deletes the row). Kept in case a
-        // hand-patched DB or a race lands a row here in a terminal state.
         if (t.getStatus() == TaskStatus.CANCELLED) {
             throw new BusinessException("Cannot edit a cancelled task");
         }
@@ -163,6 +161,7 @@ public class TaskServiceImpl implements TaskService {
         if (req.getDescription() != null) t.setDescription(req.getDescription());
         if (req.getDeadline() != null) t.setDeadline(req.getDeadline());
         if (req.getExpectedHours() != null) t.setExpectedHours(req.getExpectedHours());
+        if (req.getPondId() != null) t.setPondId(req.getPondId());
 
         if (req.getPersonnelId() != null && !req.getPersonnelId().equals(t.getPersonnelId())) {
             Personnel p = assignmentRules.validateAssignable(
@@ -237,7 +236,6 @@ public class TaskServiceImpl implements TaskService {
                 t.setStatus(TaskStatus.SUBMITTED);
             }
             case "CANCEL" -> {
-                // Snapshot first so the client still gets a well-formed body.
                 t.setStatus(TaskStatus.CANCELLED);
                 t.setStopTime(now);
                 TaskResponse snapshot = mapper.toResponse(t);
@@ -284,8 +282,6 @@ public class TaskServiceImpl implements TaskService {
             return mapper.toResponse(taskRepository.save(t));
         }
 
-        // Rejection: build the response snapshot BEFORE the row is gone.
-        // The stopTime is already set on SUBMITTED; stamp defensively if not.
         t.setIsValidated(false);
         t.setStatus(TaskStatus.CANCELLED);
         if (t.getStopTime() == null) t.setStopTime(LocalDateTime.now());
@@ -517,6 +513,6 @@ public class TaskServiceImpl implements TaskService {
 
     private static boolean isOneOpenTaskViolation(DataIntegrityViolationException e) {
         String msg = e.getMostSpecificCause().getMessage();
-        return msg != null && msg.contains("ux_tasks_one_open_per_personnel");
+        return msg != null && msg.contains("ux_tasks_one_open_per_ personnel");
     }
 }

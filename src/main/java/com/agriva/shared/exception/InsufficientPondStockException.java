@@ -2,10 +2,6 @@ package com.agriva.shared.exception;
 
 import lombok.Getter;
 
-/**
- * Thrown when a mortality record would drive a pond's stock for a species
- * negative. Maps to HTTP 422 in GlobalExceptionHandler.
- */
 @Getter
 public class InsufficientPondStockException extends RuntimeException {
 

@@ -3,17 +3,23 @@ package com.agriva.fishery.adapter;
 import com.agriva.feeding.port.ConsumerSnapshot;
 import com.agriva.feeding.port.ConsumerType;
 import com.agriva.feeding.port.FeedConsumerPort;
+import com.agriva.fishery.model.entity.FisheryBatch;
 import com.agriva.fishery.model.entity.GrowthSample;
 import com.agriva.fishery.model.entity.Pond;
 import com.agriva.fishery.model.entity.PondStock;
+import com.agriva.fishery.repository.FisheryBatchRepository;
 import com.agriva.fishery.repository.GrowthSampleRepository;
 import com.agriva.fishery.repository.PondRepository;
 import com.agriva.fishery.repository.PondStockRepository;
+import com.agriva.fishery.util.FishStageResolver;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -28,15 +34,11 @@ public class FisheryFeedAdapter implements FeedConsumerPort {
     private static final String EN_DASH = " – ";
     private static final String HYPHEN = " - ";
 
-    // Stage thresholds — deliberately conservative. Advisory only; not
-    // enforced anywhere else in the codebase.
-    private static final BigDecimal FINGERLING_MAX_G = new BigDecimal("50");
-    private static final BigDecimal JUVENILE_MAX_G   = new BigDecimal("200");
-    private static final BigDecimal GROWER_MAX_G     = new BigDecimal("500");
-
     private final PondRepository pondRepository;
     private final PondStockRepository pondStockRepository;
     private final GrowthSampleRepository growthSampleRepository;
+    private final FisheryBatchRepository batchRepository;
+    private final FishStageResolver stageResolver;
 
     @Override
     public ConsumerType consumerType() {
@@ -56,10 +58,14 @@ public class FisheryFeedAdapter implements FeedConsumerPort {
                 .mapToLong(s -> s.getQuantity() == null ? 0L : s.getQuantity())
                 .sum();
 
+        BigDecimal biomassKg = computeBiomassKg(stocks);
         String displayName = buildDisplayName(pond, stocks);
-        String stage = deriveStage(pondId, stocks);
+        String stage = deriveStagePerDominantSpecies(pondId, stocks);
 
-        return Optional.of(new ConsumerSnapshot(pondId, displayName, headcount, stage));
+        UUID fisheryBatchId = findSingleLiveBatchId(farmId, pondId);
+
+        return Optional.of(new ConsumerSnapshot(
+                pondId, displayName, headcount, stage, biomassKg, fisheryBatchId));
     }
 
     @Override
@@ -83,30 +89,28 @@ public class FisheryFeedAdapter implements FeedConsumerPort {
         return Optional.empty();
     }
 
-    /**
-     * DR-7 enrichment: derive stage from the most recent growth sample if one
-     * exists. Otherwise, fall back to the dominant {@code PondStock.stage} from
-     * DR-1 behavior. A missing sample never breaks the adapter.
-     */
-    private String deriveStage(UUID pondId, List<PondStock> stocks) {
-        Optional<GrowthSample> latest = growthSampleRepository
-                .findTopByPondIdOrderBySampledAtDesc(pondId);
+    private String deriveStagePerDominantSpecies(UUID pondId, List<PondStock> stocks) {
+        if (stocks.isEmpty()) return null;
 
-        if (latest.isPresent()) {
-            BigDecimal avgG = latest.get().getAverageWeightG();
-            if (avgG != null) {
-                if (avgG.compareTo(FINGERLING_MAX_G) < 0) return "FINGERLING";
-                if (avgG.compareTo(JUVENILE_MAX_G)   < 0) return "JUVENILE";
-                if (avgG.compareTo(GROWER_MAX_G)     < 0) return "GROWER";
-                return "ADULT";
-            }
+        String dominantSpecies = stocks.stream()
+                .filter(s -> s.getQuantity() != null && s.getQuantity() > 0)
+                .max(Comparator.comparingLong(PondStock::getQuantity))
+                .map(PondStock::getSpecies)
+                .orElse(null);
+        if (dominantSpecies == null) return null;
+
+        Optional<GrowthSample> latest = growthSampleRepository
+                .findLatestByPondIdAndSpecies(pondId, dominantSpecies, Pageable.ofSize(1))
+                .stream().findFirst();
+
+        if (latest.isPresent() && latest.get().getAverageWeightG() != null) {
+            String stage = stageResolver.resolve(latest.get().getAverageWeightG());
+            if (stage != null) return stage;
         }
 
-        return dominantStockStage(stocks);
-    }
-
-    private String dominantStockStage(List<PondStock> stocks) {
+        // Fall back: dominant PondStock.stage among the dominant species.
         return stocks.stream()
+                .filter(s -> dominantSpecies.equalsIgnoreCase(s.getSpecies()))
                 .filter(s -> s.getStage() != null && s.getQuantity() != null)
                 .collect(Collectors.groupingBy(
                         PondStock::getStage,
@@ -115,6 +119,28 @@ public class FisheryFeedAdapter implements FeedConsumerPort {
                 .max(Map.Entry.comparingByValue())
                 .map(Map.Entry::getKey)
                 .orElse(null);
+    }
+
+    private BigDecimal computeBiomassKg(List<PondStock> stocks) {
+        BigDecimal totalGrams = BigDecimal.ZERO;
+        boolean anyWeight = false;
+        for (PondStock s : stocks) {
+            if (s.getAverageWeightG() != null
+                    && s.getQuantity() != null && s.getQuantity() > 0) {
+                totalGrams = totalGrams.add(
+                        s.getAverageWeightG().multiply(BigDecimal.valueOf(s.getQuantity())));
+                anyWeight = true;
+            }
+        }
+        if (!anyWeight) return null;
+        return totalGrams.divide(BigDecimal.valueOf(1000), 4, RoundingMode.HALF_UP);
+    }
+
+    private UUID findSingleLiveBatchId(UUID farmId, UUID pondId) {
+        List<FisheryBatch> active = batchRepository.findAllByPondId(farmId, pondId).stream()
+                .filter(FisheryBatch::isActive)
+                .toList();
+        return active.size() == 1 ? active.getFirst().getId() : null;
     }
 
     private String buildDisplayName(Pond pond, List<PondStock> stocks) {

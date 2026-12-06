@@ -14,6 +14,7 @@ import java.util.UUID;
 @NoArgsConstructor
 @AllArgsConstructor
 public class PondStockResponse {
+
     private UUID id;
     private UUID pondId;
     private String species;
@@ -21,4 +22,6 @@ public class PondStockResponse {
     private BigDecimal averageWeightG;
     private String stage;
     private LocalDate stockedAt;
+    private Long version;
+    private BigDecimal biomassKg;
 }

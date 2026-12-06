@@ -29,6 +29,9 @@ public class Expense extends AuditableEntity {
     @Column(name = "transaction_id")
     private UUID transactionId;
 
+    @Column(name = "pond_id")
+    private UUID pondId;
+
     @Column(name = "investment_id")
     private UUID investmentId;
 

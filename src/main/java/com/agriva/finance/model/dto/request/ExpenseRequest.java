@@ -37,4 +37,6 @@ public class ExpenseRequest {
     private ExpenseCategory category;
 
     private UUID transactionId;
+
+    private UUID pondId;
 }

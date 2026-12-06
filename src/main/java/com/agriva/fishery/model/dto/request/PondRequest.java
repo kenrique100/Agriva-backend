@@ -25,4 +25,6 @@ public class PondRequest {
 
     @DecimalMin(value = "0.01", message = "Depth must be positive")
     private BigDecimal depthM;
+
+    private Long expectedVersion;
 }

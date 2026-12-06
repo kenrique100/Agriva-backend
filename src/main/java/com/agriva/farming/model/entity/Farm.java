@@ -22,6 +22,10 @@ public class Farm extends AuditableEntity {
     @Column(nullable = false, unique = true, length = 100)
     private String name;
 
+    @Column(nullable = false, length = 50)
+    @Builder.Default
+    private String timezone = "Africa/Douala";
+
     @Column(name = "master_id")
     private UUID masterId;
 

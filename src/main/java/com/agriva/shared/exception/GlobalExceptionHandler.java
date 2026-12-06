@@ -18,6 +18,8 @@ import org.springframework.web.multipart.support.MissingServletRequestPartExcept
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.servlet.NoHandlerFoundException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
+import org.springframework.dao.IncorrectResultSizeDataAccessException;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
 
 import java.time.LocalDateTime;
 import java.util.HashMap;
@@ -45,6 +47,67 @@ public class GlobalExceptionHandler {
                 "Another request with this Idempotency-Key is still committing. "
                         + "Retry the request — it will replay the original response.",
                 r);
+    }
+
+    @ExceptionHandler(ObjectOptimisticLockingFailureException.class)
+    public ResponseEntity<ErrorResponse> handleOptimisticLock(
+            ObjectOptimisticLockingFailureException ex, WebRequest r) {
+        log.warn("Optimistic lock conflict: {}", ex.getMessage());
+        return build(HttpStatus.CONFLICT,
+                "The record was modified by someone else. Reload and try again.", r);
+    }
+
+    @ExceptionHandler(HarvestDuringWithdrawalException.class)
+    public ResponseEntity<ErrorResponse> handleHarvestDuringWithdrawal(
+            HarvestDuringWithdrawalException ex, WebRequest r) {
+        Map<String, String> errors = new HashMap<>();
+        errors.put("species", ex.getSpecies());
+        errors.put("withdrawalEndsOn", ex.getWithdrawalEndsOn().toString());
+        log.warn("Harvest blocked by withdrawal: {}", ex.getMessage());
+        return buildWithErrors(HttpStatus.CONFLICT, ex.getMessage(), r, errors);
+    }
+
+    @ExceptionHandler(jakarta.validation.ConstraintViolationException.class)
+    public ResponseEntity<ErrorResponse> handleConstraintViolation(
+            jakarta.validation.ConstraintViolationException ex, WebRequest r) {
+        Map<String, String> errors = new HashMap<>();
+        ex.getConstraintViolations().forEach(cv ->
+                errors.put(cv.getPropertyPath().toString(), cv.getMessage()));
+        return buildWithErrors(r, errors);
+    }
+
+    @ExceptionHandler(StockNotEmptyException.class)
+    public ResponseEntity<ErrorResponse> handleStockNotEmpty(
+            StockNotEmptyException ex, WebRequest r) {
+        log.warn("Pond deletion rejected: {}", ex.getMessage());
+        return build(HttpStatus.CONFLICT, ex.getMessage(), r);
+    }
+
+    @ExceptionHandler(InactivePondException.class)
+    public ResponseEntity<ErrorResponse> handleInactivePond(
+            InactivePondException ex, WebRequest r) {
+        log.warn("Inactive pond: {}", ex.getMessage());
+        return build(HttpStatus.CONFLICT, ex.getMessage(), r);
+    }
+
+    @ExceptionHandler(OptimisticLockException.class)
+    public ResponseEntity<ErrorResponse> handleOptimisticLockDomain(
+            OptimisticLockException ex, WebRequest r) {
+        log.warn("Optimistic lock conflict (service-level): {}", ex.getMessage());
+        return build(HttpStatus.CONFLICT, ex.getMessage(), r);
+    }
+
+    @ExceptionHandler(IncorrectResultSizeDataAccessException.class)
+    public ResponseEntity<ErrorResponse> handleIncorrectResultSize(
+            IncorrectResultSizeDataAccessException ex, WebRequest r,
+            HttpServletRequest request) {
+        String correlationId = MDC.get(MDC_KEY);
+        if (correlationId == null) correlationId = UUID.randomUUID().toString();
+        log.error("Unexpected multiple/fewer rows [requestId={}] on {}: expected {}, actual {}",
+                correlationId, request.getRequestURI(),
+                ex.getExpectedSize(), ex.getActualSize(), ex);
+        return build(HttpStatus.INTERNAL_SERVER_ERROR,
+                "Internal data inconsistency detected. Reference: " + correlationId, r);
     }
 
     @ExceptionHandler(KafkaUnavailableException.class)

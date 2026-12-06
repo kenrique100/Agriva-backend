@@ -31,6 +31,7 @@ public class PondResponse {
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
     private StockSummary stock;
+    private Long version;
 
     @Data
     @Builder

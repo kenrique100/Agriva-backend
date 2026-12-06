@@ -28,6 +28,9 @@ public class Income extends AuditableEntity {
     @Column(name = "transaction_id")
     private UUID transactionId;
 
+    @Column(name = "pond_id")
+    private UUID pondId;
+
     @Column(name = "reason", nullable = false, length = 255)
     private String reason;
 

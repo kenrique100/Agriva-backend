@@ -30,6 +30,7 @@ public class ExpenseMapper {
                 expense.getId(),
                 expense.getFarmId(),
                 expense.getTransactionId(),
+                expense.getPondId(),
                 expense.getReason(),
                 expense.getQtyPurchased(),
                 expense.getAmountPaid(),

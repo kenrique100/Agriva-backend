@@ -5,9 +5,11 @@ import com.agriva.farming.repository.FarmRepository;
 import com.agriva.fishery.model.dto.request.PondRequest;
 import com.agriva.fishery.model.dto.request.PondStockRequest;
 import com.agriva.fishery.model.dto.response.PondResponse;
+import com.agriva.fishery.model.enums.PondType;
 import com.agriva.fishery.repository.PondRepository;
 import com.agriva.fishery.repository.PondStockRepository;
 import com.agriva.fishery.service.PondService;
+import com.agriva.fishery.service.PondStockService;
 import com.agriva.identity.models.dto.request.MasterRegisterRequest;
 import com.agriva.identity.models.dto.response.AuthResponse;
 import com.agriva.identity.repository.AuthRepository;
@@ -15,6 +17,7 @@ import com.agriva.identity.service.AuthService;
 import com.agriva.personnel.models.enums.Gender;
 import com.agriva.shared.exception.BusinessException;
 import com.agriva.shared.exception.PondNotFoundException;
+import com.agriva.shared.exception.StockNotEmptyException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -36,6 +39,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class FisheryPondCRUDIT {
 
     @Autowired PondService pondService;
+    @Autowired PondStockService pondStockService;
     @Autowired AuthService authService;
     @Autowired PondRepository pondRepo;
     @Autowired PondStockRepository stockRepo;
@@ -80,7 +84,8 @@ class FisheryPondCRUDIT {
         assertThat(created.getName()).isEqualTo("North Pond");
         assertThat(created.getFarmId()).isEqualTo(farmId);
         assertThat(created.isActive()).isTrue();
-        assertThat(created.getStock()).isNull(); // list mapper has no stock
+        assertThat(created.getStock()).isNull();
+        assertThat(created.getVersion()).isNotNull();
     }
 
     @Test
@@ -101,14 +106,14 @@ class FisheryPondCRUDIT {
         tilapia.setQuantity(5000L);
         tilapia.setAverageWeightG(new BigDecimal("250.00"));
         tilapia.setStage("GROWER");
-        pondService.addStock(pond.getId(), tilapia, farmId);
+        pondStockService.addStock(pond.getId(), tilapia, farmId, userId);
 
         PondStockRequest catfish = new PondStockRequest();
         catfish.setSpecies("Catfish");
         catfish.setQuantity(200L);
         catfish.setAverageWeightG(new BigDecimal("400.00"));
         catfish.setStage("GROWER");
-        pondService.addStock(pond.getId(), catfish, farmId);
+        pondStockService.addStock(pond.getId(), catfish, farmId, userId);
 
         PondResponse detail = pondService.getPond(pond.getId(), farmId);
         assertThat(detail.getStock()).isNotNull();
@@ -156,22 +161,24 @@ class FisheryPondCRUDIT {
         assertThatThrownBy(() -> pondService.getPond(pond.getId(), farmId))
                 .isInstanceOf(PondNotFoundException.class);
 
-        // Row still in DB with deletedAt set
         var deleted = pondRepo.findById(pond.getId()).orElseThrow();
         assertThat(deleted.getDeletedAt()).isNotNull();
+        assertThat(deleted.isActive()).isFalse();
     }
 
     @Test
-    void deletePond_withActiveStock_stillSoftDeletes() {
+    void deletePond_withActiveStock_rejected() {
         PondResponse pond = pondService.createPond(pondRequest("North"), farmId, userId);
         PondStockRequest s = new PondStockRequest();
         s.setSpecies("Tilapia");
         s.setQuantity(1000L);
-        pondService.addStock(pond.getId(), s, farmId);
+        pondStockService.addStock(pond.getId(), s, farmId, userId);
 
-        pondService.deletePond(pond.getId(), farmId); // must not throw
+        assertThatThrownBy(() -> pondService.deletePond(pond.getId(), farmId))
+                .isInstanceOf(StockNotEmptyException.class)
+                .hasMessageContaining("1000");
 
-        assertThat(pondRepo.findById(pond.getId()).orElseThrow().getDeletedAt()).isNotNull();
+        assertThat(pondRepo.findById(pond.getId()).orElseThrow().getDeletedAt()).isNull();
     }
 
     @Test
@@ -180,10 +187,10 @@ class FisheryPondCRUDIT {
                 .isInstanceOf(PondNotFoundException.class);
     }
 
-
     private PondRequest pondRequest(String name) {
         PondRequest r = new PondRequest();
         r.setName(name);
+        r.setPondType(PondType.EARTHEN);
         r.setLocation("Sector A");
         r.setSurfaceAreaM2(new BigDecimal("120.00"));
         r.setDepthM(new BigDecimal("1.50"));
