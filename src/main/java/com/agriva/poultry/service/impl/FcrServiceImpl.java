@@ -18,7 +18,7 @@ import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.util.UUID;
 
-@Service
+@Service("poultryFcrService")
 @RequiredArgsConstructor
 @Slf4j
 public class FcrServiceImpl implements FcrService {

@@ -18,6 +18,7 @@ public class ExpenseResponse {
     private UUID id;
     private UUID farmId;
     private UUID transactionId;
+    private UUID pondId;
     private String reason;
     private int qtyPurchased;
     private BigDecimal amountPaid;

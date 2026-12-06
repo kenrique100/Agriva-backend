@@ -9,10 +9,6 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.UUID;
 
-/**
- * Immutable log of one medication administration to a pond.
- * No soft-delete, no {@code @Version}: created once, never edited.
- */
 @Entity
 @Table(name = "treatment")
 @Data
@@ -51,6 +47,18 @@ public class Treatment {
 
     @Column(length = 500)
     private String notes;
+
+    @Column(name = "species", length = 50)
+    private String species;
+
+    @Column(name = "voided_at")
+    private LocalDateTime voidedAt;
+
+    @Column(name = "void_reason", length = 500)
+    private String voidReason;
+
+    @Column(name = "voided_by_user_id")
+    private UUID voidedByUserId;
 
     @CreationTimestamp
     @Column(name = "created_at", updatable = false)

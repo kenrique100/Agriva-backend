@@ -1,5 +1,6 @@
 package com.agriva.fishery.model.dto.response;
 
+import com.agriva.fishery.model.enums.PondType;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -21,6 +22,8 @@ public class PondResponse {
     private UUID id;
     private UUID farmId;
     private String name;
+    private PondType pondType;
+    private PondTypeInfoResponse pondTypeInfo;
     private String location;
     private BigDecimal surfaceAreaM2;
     private BigDecimal depthM;
@@ -28,6 +31,7 @@ public class PondResponse {
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
     private StockSummary stock;
+    private Long version;
 
     @Data
     @Builder

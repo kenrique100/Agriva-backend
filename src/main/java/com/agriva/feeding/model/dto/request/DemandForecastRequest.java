@@ -35,4 +35,6 @@ public class DemandForecastRequest {
     private BigDecimal targetCpValue;
 
     private UUID formulaTemplateId;
+
+    private UUID pondId;
 }

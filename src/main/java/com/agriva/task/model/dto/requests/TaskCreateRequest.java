@@ -19,6 +19,8 @@ public class TaskCreateRequest {
     @Size(max = 500)
     private String description;
 
+    private UUID pondId;
+
     @NotNull(message = "Deadline is required")
     @FutureOrPresent
     private LocalDate deadline;

@@ -8,6 +8,9 @@ import org.springframework.stereotype.Component;
 @Component
 @ConfigurationProperties(prefix = "agriva.fishery")
 public class FisheryProperties {
-    /** Feature flag; also honored by {@code @ConditionalOnProperty} on the controller. */
+
     private boolean enabled = true;
+    private boolean mortalityEnabled = true;
+    private boolean treatmentsEnabled = true;
+    private boolean growthSamplesEnabled = true;
 }

@@ -37,4 +37,7 @@ public class IncomeRequest {
     private IncomeCategory category;
 
     private UUID transactionId;
+
+    private UUID pondId;
+
 }

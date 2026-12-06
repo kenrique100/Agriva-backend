@@ -8,6 +8,8 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.time.LocalDate;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -22,4 +24,34 @@ public interface TreatmentRepository extends JpaRepository<Treatment, UUID> {
 
     @Query("SELECT t FROM Treatment t WHERE t.id = :id AND t.farmId = :farmId")
     Optional<Treatment> findByIdAndFarmId(@Param("id") UUID id, @Param("farmId") UUID farmId);
+
+    @Query("SELECT t FROM Treatment t WHERE t.pondId = :pondId " +
+            "AND t.voidedAt IS NULL " +
+            "AND t.withdrawalDays IS NOT NULL AND t.withdrawalDays > 0")
+    List<Treatment> findActiveWithdrawalCandidates(@Param("pondId") UUID pondId);
+
+    @Query("SELECT t FROM Treatment t WHERE t.pondId IN :pondIds " +
+            "AND t.voidedAt IS NULL " +
+            "AND t.withdrawalDays IS NOT NULL AND t.withdrawalDays > 0")
+    List<Treatment> findActiveWithdrawalCandidatesByPondIds(
+            @Param("pondIds") List<UUID> pondIds);
+
+    @Query("SELECT t FROM Treatment t WHERE t.pondId = :pondId " +
+            "AND t.voidedAt IS NULL " +
+            "AND t.withdrawalDays IS NOT NULL AND t.withdrawalDays > 0 " +
+            "AND (t.species IS NULL OR LOWER(t.species) = LOWER(:species))")
+    List<Treatment> findActiveWithdrawalCandidatesForSpecies(
+            @Param("pondId") UUID pondId,
+            @Param("species") String species);
+
+    @Query("SELECT t FROM Treatment t WHERE t.farmId = :farmId " +
+            "AND (:pondId IS NULL OR t.pondId = :pondId) " +
+            "AND (:from IS NULL OR t.administeredAt >= :from) " +
+            "AND (:to IS NULL OR t.administeredAt <= :to)")
+    Page<Treatment> findByFarmWithFilters(
+            @Param("farmId") UUID farmId,
+            @Param("pondId") UUID pondId,
+            @Param("from") LocalDate from,
+            @Param("to") LocalDate to,
+            Pageable pageable);
 }

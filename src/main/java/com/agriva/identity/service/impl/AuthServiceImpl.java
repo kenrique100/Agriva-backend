@@ -15,6 +15,7 @@ import com.agriva.personnel.models.entity.Personnel;
 import com.agriva.personnel.models.entity.PersonnelStatusHistory;
 import com.agriva.personnel.repository.PersonnelRepository;
 import com.agriva.personnel.repository.PersonnelStatusHistoryRepository;
+import com.agriva.shared.events.FarmDeletedEvent;
 import com.agriva.shared.exception.BusinessException;
 import com.agriva.shared.exception.InvalidCredentialsException;
 import com.agriva.shared.exception.InvalidTokenException;
@@ -40,6 +41,7 @@ import com.agriva.task.repository.StagedTaskRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.security.core.Authentication;
@@ -89,6 +91,7 @@ public class AuthServiceImpl implements AuthService {
     private final FileStorageService fileStorageService;
     private final StringRedisTemplate redis;
     private final LoginAttemptTracker loginAttemptTracker;
+    private final ApplicationEventPublisher applicationEventPublisher;
 
     @Value("${agriva.security.password-reset.expose-token:false}")
     private boolean exposeResetToken;
@@ -584,6 +587,10 @@ public class AuthServiceImpl implements AuthService {
 
         farm.setDeletedAt(now);
         farmRepository.save(farm);
+
+        // DR-1 fix: cascade soft-deletion to ponds. Consumed by
+        // FarmDeletedListener (fishery module) after this transaction commits.
+        applicationEventPublisher.publishEvent(new FarmDeletedEvent(farmId));
 
         log.info("Deleted farm '{}': {} users, {} files, {} incomes, {} expenses, " +
                         "{} investments, {} transactions removed",

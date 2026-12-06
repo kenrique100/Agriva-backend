@@ -42,6 +42,7 @@ public class TaskMapper {
                 personnelName,
                 t.getTitle(),
                 t.getDescription(),
+                t.getPondId(),
                 t.getDeadline(),
                 t.getStatus(),
                 t.getExpectedHours(),
@@ -73,7 +74,6 @@ public class TaskMapper {
         long currentSegmentSeconds = Math.max(0L,
                 Duration.between(t.getLastResumeTime(), nowUtc).getSeconds());
 
-        // Can go negative when the task is in overtime.
         return expectedSeconds - workedSeconds - currentSegmentSeconds;
     }
 }

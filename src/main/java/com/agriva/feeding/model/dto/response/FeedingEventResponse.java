@@ -10,17 +10,19 @@ import lombok.NoArgsConstructor;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.UUID;
 
 @Data
 @Builder
 @NoArgsConstructor
 @AllArgsConstructor
-@JsonInclude(JsonInclude.Include.NON_NULL)
+@JsonInclude(JsonInclude.Include.NON_EMPTY)
 public class FeedingEventResponse {
 
     private UUID id;
     private UUID farmId;
+    private UUID fisheryBatchId;
     private ConsumerType consumerType;
     private UUID consumerId;
     private String consumerDisplayName;
@@ -32,4 +34,5 @@ public class FeedingEventResponse {
     private String notes;
     private UUID createdByUserId;
     private LocalDateTime createdAt;
+    private List<String> warnings;
 }

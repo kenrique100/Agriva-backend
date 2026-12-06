@@ -28,6 +28,7 @@ public class DemandForecastResponse {
     private BigDecimal waterTemperatureC;
     private BigDecimal targetCpValue;
     private UUID formulaTemplateId;
+    private UUID pondId;
     private BigDecimal totalFeedKg;
     private Integer totalDays;
     private BigDecimal averageDailyFeedKg;

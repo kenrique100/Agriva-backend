@@ -9,11 +9,6 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.UUID;
 
-/**
- * Immutable log of one growth-sampling event. Side effect on {@link PondStock}
- * (average_weight_g) is applied by {@code GrowthSampleService} in the same
- * transaction, under a PESSIMISTIC_WRITE lock on the (pond, species) row.
- */
 @Entity
 @Table(name = "growth_sample")
 @Data

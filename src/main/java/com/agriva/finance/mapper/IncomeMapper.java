@@ -30,6 +30,7 @@ public class IncomeMapper {
                 income.getId(),
                 income.getFarmId(),
                 income.getTransactionId(),
+                income.getPondId(),
                 income.getReason(),
                 income.getQuantity(),
                 income.getAmountReceived(),

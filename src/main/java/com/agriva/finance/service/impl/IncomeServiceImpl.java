@@ -82,6 +82,7 @@ public class IncomeServiceImpl implements IncomeService {
         Income income = Income.builder()
                 .farmId(farmId)
                 .transactionId(request.getTransactionId())
+                .pondId(request.getPondId())
                 .reason(request.getReason())
                 .quantity(request.getQuantity())
                 .amountReceived(request.getAmountReceived())
@@ -220,6 +221,7 @@ public class IncomeServiceImpl implements IncomeService {
         income.setCategory(request.getCategory());
         income.setIncomeDate(request.getIncomeDate());
         income.setTransactionId(request.getTransactionId());
+        income.setPondId(request.getPondId());
         income.calculateDueBalance();
 
         Income saved = incomeRepo.save(income);
@@ -338,7 +340,8 @@ public class IncomeServiceImpl implements IncomeService {
         List<Income> incomes = incomeRepo.findByFarmIdLive(farmId, Pageable.unpaged()).getContent();
         Map<UUID, UserRef> userById = lookupUsers(incomes);
 
-        writer.println("ID,Date,Reason,Category,Amount Received,Expected Amount,Due Balance,Currency,Qty Received,Created By,Receipt URL");
+        // ── pond_id added before Receipt URL ──
+        writer.println("ID,Date,Reason,Category,Amount Received,Expected Amount,Due Balance,Currency,Qty Received,Pond ID,Created By,Receipt URL");
 
         for (Income i : incomes) {
             String createdBy = "N/A";
@@ -347,7 +350,7 @@ public class IncomeServiceImpl implements IncomeService {
                 createdBy = ref != null ? ref.username() : "deleted-user";
             }
 
-            writer.printf("%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s%n",
+            writer.printf("%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s%n",
                     i.getId(),
                     i.getIncomeDate(),
                     escapeCsv(i.getReason()),
@@ -357,6 +360,7 @@ public class IncomeServiceImpl implements IncomeService {
                     i.getDueBalance(),
                     i.getCurrency(),
                     i.getQuantity(),
+                    i.getPondId() == null ? "" : i.getPondId(),
                     escapeCsv(createdBy),
                     escapeCsv(i.getReceipt())
             );

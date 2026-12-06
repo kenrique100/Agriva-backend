@@ -19,6 +19,7 @@ public class TaskResponse {
     private String personnelName;
     private String title;
     private String description;
+    private UUID pondId;
     private LocalDate deadline;
     private TaskStatus status;
     private Integer expectedHours;

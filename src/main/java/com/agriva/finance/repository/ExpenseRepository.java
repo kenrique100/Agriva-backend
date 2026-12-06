@@ -1,7 +1,9 @@
 package com.agriva.finance.repository;
 
 import com.agriva.finance.model.entity.Expense;
+import com.agriva.shared.models.enums.Currency;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
@@ -20,11 +22,9 @@ import java.util.UUID;
 @Repository
 public interface ExpenseRepository extends JpaRepository<Expense, UUID> {
 
-    // OFFSET pagination
     @Query("SELECT e FROM Expense e WHERE e.farmId = :farmId AND e.deletedAt IS NULL")
     Page<Expense> findByFarmIdLive(@Param("farmId") UUID farmId, Pageable pageable);
 
-    // Keyset pagination
     @Query("""
         SELECT e FROM Expense e
         WHERE e.farmId = :farmId
@@ -40,7 +40,6 @@ public interface ExpenseRepository extends JpaRepository<Expense, UUID> {
             @Param("cursorId") UUID cursorId,
             Pageable limit);
 
-    // Single-row reads
     @Query("SELECT e FROM Expense e WHERE e.id = :id AND e.farmId = :farmId AND e.deletedAt IS NULL")
     Optional<Expense> findByIdAndFarmIdLive(@Param("id") UUID id, @Param("farmId") UUID farmId);
 
@@ -50,7 +49,6 @@ public interface ExpenseRepository extends JpaRepository<Expense, UUID> {
     @Query("SELECT e FROM Expense e WHERE e.transactionId IN :ids AND e.deletedAt IS NULL")
     List<Expense> findByTransactionIdInLive(@Param("ids") Collection<UUID> ids);
 
-    // Duplicate / receipt-ownership checks
     @Query("SELECT CASE WHEN COUNT(e) > 0 THEN TRUE ELSE FALSE END FROM Expense e " +
             "WHERE e.farmId = :farmId AND e.amountPaid = :amountPaid " +
             "AND e.expenseDate = :expenseDate AND e.reason = :reason AND e.deletedAt IS NULL")
@@ -65,12 +63,20 @@ public interface ExpenseRepository extends JpaRepository<Expense, UUID> {
     boolean existsByFarmIdAndReceipt(@Param("farmId") UUID farmId,
                                      @Param("receipt") String receipt);
 
-    // Counts / aggregates
     long countByFarmId(UUID farmId);
     long countByFarmIdAndCreatedByUserId(UUID farmId, UUID userId);
 
     @Query("SELECT SUM(e.amountPaid) FROM Expense e WHERE e.farmId = :farmId AND e.deletedAt IS NULL")
     BigDecimal sumAmountByFarmId(@Param("farmId") UUID farmId);
+
+    @Query("SELECT COALESCE(SUM(e.amountPaid), 0) FROM Expense e WHERE e.farmId = :farmId AND e.deletedAt IS NULL")
+    BigDecimal sumAmountPaidByFarmId(@Param("farmId") UUID farmId);
+
+    @Query("SELECT COALESCE(SUM(e.expectedAmount), 0) FROM Expense e WHERE e.farmId = :farmId AND e.deletedAt IS NULL")
+    BigDecimal sumExpectedAmountByFarmId(@Param("farmId") UUID farmId);
+
+    @Query("SELECT COALESCE(SUM(e.dueBalance), 0) FROM Expense e WHERE e.farmId = :farmId AND e.deletedAt IS NULL")
+    BigDecimal sumDueBalanceByFarmId(@Param("farmId") UUID farmId);
 
     @Query("SELECT e.currency, SUM(e.amountPaid) FROM Expense e " +
             "WHERE e.farmId = :farmId AND e.deletedAt IS NULL GROUP BY e.currency")
@@ -97,14 +103,36 @@ public interface ExpenseRepository extends JpaRepository<Expense, UUID> {
         return v == null ? BigDecimal.ZERO : v;
     }
 
-    @Query("SELECT COALESCE(SUM(e.amountPaid), 0) FROM Expense e WHERE e.farmId = :farmId AND e.deletedAt IS NULL")
-    BigDecimal sumAmountPaidByFarmId(@Param("farmId") UUID farmId);
+    @Query("SELECT COALESCE(SUM(e.amountPaid), 0) FROM Expense e " +
+            "WHERE e.farmId = :farmId AND e.pondId = :pondId " +
+            "AND e.deletedAt IS NULL AND e.expenseDate BETWEEN :from AND :to")
+    BigDecimal sumAmountPaidByFarmAndPondInRange(
+            @Param("farmId") UUID farmId,
+            @Param("pondId") UUID pondId,
+            @Param("from") LocalDate from,
+            @Param("to") LocalDate to);
 
-    @Query("SELECT COALESCE(SUM(e.expectedAmount), 0) FROM Expense e WHERE e.farmId = :farmId AND e.deletedAt IS NULL")
-    BigDecimal sumExpectedAmountByFarmId(@Param("farmId") UUID farmId);
+    @Query("SELECT COUNT(e) FROM Expense e " +
+            "WHERE e.farmId = :farmId AND e.pondId = :pondId " +
+            "AND e.deletedAt IS NULL AND e.expenseDate BETWEEN :from AND :to")
+    long countByFarmAndPondInRange(
+            @Param("farmId") UUID farmId,
+            @Param("pondId") UUID pondId,
+            @Param("from") LocalDate from,
+            @Param("to") LocalDate to);
 
-    @Query("SELECT COALESCE(SUM(e.dueBalance), 0) FROM Expense e WHERE e.farmId = :farmId AND e.deletedAt IS NULL")
-    BigDecimal sumDueBalanceByFarmId(@Param("farmId") UUID farmId);
+    @Query("SELECT e.currency FROM Expense e " +
+            "WHERE e.farmId = :farmId AND e.pondId = :pondId AND e.deletedAt IS NULL " +
+            "ORDER BY e.createdAt DESC")
+    List<Currency> findCurrenciesForFarmAndPond(
+            @Param("farmId") UUID farmId,
+            @Param("pondId") UUID pondId,
+            Pageable pageable);
+
+    default Optional<String> findFirstCurrencyForFarmAndPond(UUID farmId, UUID pondId) {
+        return findCurrenciesForFarmAndPond(farmId, pondId, PageRequest.of(0, 1))
+                .stream().findFirst().map(Enum::name);
+    }
 
     @Query("SELECT e.receipt FROM Expense e " +
             "WHERE e.farmId = :farmId AND e.receipt IS NOT NULL")

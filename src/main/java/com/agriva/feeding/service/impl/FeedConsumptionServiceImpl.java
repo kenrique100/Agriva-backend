@@ -10,7 +10,6 @@ import com.agriva.feeding.port.ConsumerType;
 import com.agriva.feeding.port.FeedConsumerPort;
 import com.agriva.feeding.repository.FeedBatchRepository;
 import com.agriva.feeding.repository.FeedingEventRepository;
-import com.agriva.feeding.repository.FisheryBatchRepository;
 import com.agriva.feeding.service.FarmStoreService;
 import com.agriva.feeding.service.FeedConsumptionService;
 import com.agriva.shared.exception.BusinessException;
@@ -18,14 +17,18 @@ import com.agriva.shared.exception.ConsumerNotFoundInDomainException;
 import com.agriva.shared.exception.InsufficientFeedStoreException;
 import com.agriva.shared.exception.ResourceNotFoundException;
 import com.agriva.shared.exception.UnregisteredConsumerTypeException;
+import com.agriva.shared.port.FisheryBatchPort;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
@@ -37,9 +40,12 @@ public class FeedConsumptionServiceImpl implements FeedConsumptionService {
     private final List<FeedConsumerPort> consumerPorts;
     private final FeedingEventRepository feedingEventRepository;
     private final FeedBatchRepository feedBatchRepository;
-    private final FisheryBatchRepository fisheryBatchRepository;
+    private final FisheryBatchPort fisheryBatchPort;
     private final FarmStoreService farmStoreService;
     private final FeedFeedingMapper mapper;
+
+    @Value("${agriva.feeding.overfeed-threshold-percent:8.0}")
+    private double overfeedThresholdPercent;
 
     @Override
     @Transactional
@@ -54,8 +60,15 @@ public class FeedConsumptionServiceImpl implements FeedConsumptionService {
         FeedConsumerPort port = resolvePort(request.getConsumerType());
 
         ConsumerSnapshot snapshot = port.snapshot(farmId, request.getConsumerId())
-                .orElseThrow(() -> new ConsumerNotFoundInDomainException(   // <-- fixed
+                .orElseThrow(() -> new ConsumerNotFoundInDomainException(
                         request.getConsumerType().name(), request.getConsumerId()));
+
+        // Stage D: empty pond guard.
+        if (snapshot.headcount() == 0L) {
+            throw new BusinessException(
+                    "Consumer '" + snapshot.displayName()
+                            + "' has no live stock — feed is not consumed, record a stocking first");
+        }
 
         if (request.getFeedBatchId() != null) {
             feedBatchRepository.findByIdAndFarmId(request.getFeedBatchId(), farmId)
@@ -64,9 +77,10 @@ public class FeedConsumptionServiceImpl implements FeedConsumptionService {
         }
 
         if (request.getFisheryBatchId() != null) {
-            fisheryBatchRepository.findByIdAndFarmId(request.getFisheryBatchId(), farmId)
-                    .orElseThrow(() -> new ResourceNotFoundException(
-                            "Fishery batch not found with ID: " + request.getFisheryBatchId()));
+            if (!fisheryBatchPort.exists(farmId, request.getFisheryBatchId())) {
+                throw new ResourceNotFoundException(
+                        "Fishery batch not found with ID: " + request.getFisheryBatchId());
+            }
         }
 
         FarmFeedStore store = farmStoreService.getOrCreateForUpdate(farmId);
@@ -98,13 +112,20 @@ public class FeedConsumptionServiceImpl implements FeedConsumptionService {
 
         FeedingEvent saved = feedingEventRepository.save(event);
 
+        List<String> warnings = buildWarnings(snapshot, request.getQuantityKg());
+
         log.info("Fed {} kg to {} {} ('{}', headcount={}); farm store now {} kg; "
-                        + "fisheryBatch={}",
+                        + "fisheryBatch={}; warnings={}",
                 request.getQuantityKg(), request.getConsumerType(),
                 request.getConsumerId(), snapshot.displayName(),
-                snapshot.headcount(), newBalance, request.getFisheryBatchId());
+                snapshot.headcount(), newBalance, request.getFisheryBatchId(),
+                warnings);
 
-        return mapper.toResponse(saved);
+        FeedingEventResponse resp = mapper.toResponse(saved);
+        if (!warnings.isEmpty()) {
+            resp.setWarnings(warnings);
+        }
+        return resp;
     }
 
     @Override
@@ -130,6 +151,26 @@ public class FeedConsumptionServiceImpl implements FeedConsumptionService {
         }
 
         return page.map(mapper::toResponse);
+    }
+
+    private List<String> buildWarnings(ConsumerSnapshot snapshot, BigDecimal quantityKg) {
+        List<String> warnings = new ArrayList<>();
+        BigDecimal biomass = snapshot.biomassKg();
+        if (biomass == null || biomass.signum() <= 0) return warnings;
+
+        BigDecimal threshold = BigDecimal.valueOf(overfeedThresholdPercent)
+                .divide(BigDecimal.valueOf(100), 6, RoundingMode.HALF_UP);
+        BigDecimal max = biomass.multiply(threshold);
+
+        if (quantityKg.compareTo(max) > 0) {
+            warnings.add(String.format(
+                    "Single feeding of %s kg exceeds %.1f%% of estimated biomass (%s kg) — "
+                            + "confirm the amount is correct.",
+                    quantityKg.stripTrailingZeros().toPlainString(),
+                    overfeedThresholdPercent,
+                    biomass.stripTrailingZeros().toPlainString()));
+        }
+        return warnings;
     }
 
     private FeedConsumerPort resolvePort(ConsumerType type) {

@@ -16,6 +16,8 @@ public class TaskUpdateRequest {
     @Size(max = 500)
     private String description;
 
+    private UUID pondId;
+
     private LocalDate deadline;
 
     @Min(1)

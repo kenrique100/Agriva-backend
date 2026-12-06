@@ -25,6 +25,9 @@ public class Task {
     @Column(name = "farm_id", nullable = false)
     private UUID farmId;
 
+    @Column(name = "pond_id")
+    private UUID pondId;
+
     @Column(name = "personnel_id", nullable = false)
     private UUID personnelId;
 

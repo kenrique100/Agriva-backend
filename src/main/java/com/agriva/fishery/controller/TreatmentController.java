@@ -1,7 +1,9 @@
 package com.agriva.fishery.controller;
 
 import com.agriva.fishery.model.dto.request.TreatmentRequest;
+import com.agriva.fishery.model.dto.request.VoidTreatmentRequest;
 import com.agriva.fishery.model.dto.response.TreatmentResponse;
+import com.agriva.fishery.model.dto.response.WithdrawalResponse;
 import com.agriva.fishery.service.TreatmentService;
 import com.agriva.shared.models.dto.PageResponse;
 import com.agriva.shared.security.AuthenticatedUser;
@@ -56,8 +58,32 @@ public class TreatmentController {
     public ResponseEntity<Void> delete(
             @AuthenticationPrincipal AuthenticatedUser u,
             @PathVariable UUID pondId,
-            @PathVariable UUID treatmentId) {
-        treatmentService.delete(pondId, treatmentId, u.farmId());
+            @PathVariable UUID treatmentId,
+            @RequestParam(required = false) String reason) {
+        VoidTreatmentRequest req = new VoidTreatmentRequest();
+        String finalReason = reason == null || reason.isBlank()
+                ? "Voided via delete endpoint"
+                : reason.trim();
+        req.setReason(finalReason);
+        treatmentService.voidTreatment(pondId, treatmentId, req, u.farmId(), u.userId());
         return ResponseEntity.noContent().build();
+    }
+
+    @PostMapping("/{treatmentId}/void")
+    @PreAuthorize("hasAnyRole('MASTER','ADMIN')")
+    public ResponseEntity<TreatmentResponse> voidExplicit(
+            @AuthenticationPrincipal AuthenticatedUser u,
+            @PathVariable UUID pondId,
+            @PathVariable UUID treatmentId,
+            @Valid @RequestBody VoidTreatmentRequest request) {
+        return ResponseEntity.ok(treatmentService.voidTreatment(
+                pondId, treatmentId, request, u.farmId(), u.userId()));
+    }
+
+    @GetMapping("/withdrawal")
+    public ResponseEntity<WithdrawalResponse> getWithdrawal(
+            @AuthenticationPrincipal AuthenticatedUser u,
+            @PathVariable UUID pondId) {
+        return ResponseEntity.ok(treatmentService.getActiveWithdrawals(pondId, u.farmId()));
     }
 }

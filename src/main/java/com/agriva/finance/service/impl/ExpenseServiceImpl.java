@@ -179,6 +179,7 @@ public class ExpenseServiceImpl implements ExpenseService {
         Expense expense = Expense.builder()
                 .farmId(farmId)
                 .transactionId(request.getTransactionId())
+                .pondId(request.getPondId())
                 .investmentId(active.getId())
                 .reason(request.getReason())
                 .qtyPurchased(request.getQtyPurchased())
@@ -254,6 +255,7 @@ public class ExpenseServiceImpl implements ExpenseService {
         expense.setCategory(request.getCategory());
         expense.setExpenseDate(request.getExpenseDate());
         expense.setTransactionId(request.getTransactionId());
+        expense.setPondId(request.getPondId());
         expense.calculateDueBalance();
 
         Expense saved = expenseRepo.save(expense);
@@ -320,7 +322,6 @@ public class ExpenseServiceImpl implements ExpenseService {
     @Override
     @Transactional(readOnly = true)
     public CursorPageResponse<ExpenseResponse> listExpensesByCursor(UUID farmId, String cursor, int size) {
-        // RESTRICTED TO MAX 10 RECORDS PER PAGE
         int cappedSize = Math.clamp(size, 1, 10);
         Pageable limit = PageRequest.of(0, cappedSize + 1);
 
@@ -369,12 +370,12 @@ public class ExpenseServiceImpl implements ExpenseService {
     @Override
     @Transactional(readOnly = true)
     public void exportToCsv(UUID farmId, PrintWriter writer) {
-        // Fetch all live expenses for the farm (without pagination)
         List<Expense> expenses = expenseRepo.findAll().stream()
                 .filter(e -> e.getFarmId().equals(farmId) && e.getDeletedAt() == null)
                 .toList();
 
-        writer.println("ID,Date,Reason,Category,Amount Paid,Expected Amount,Due Balance,Currency,Qty Purchased,Created By,Receipt URL");
+        // ── pond_id added before Receipt URL ──
+        writer.println("ID,Date,Reason,Category,Amount Paid,Expected Amount,Due Balance,Currency,Qty Purchased,Pond ID,Created By,Receipt URL");
 
         Map<UUID, UserRef> userById = lookupUsers(expenses);
 
@@ -385,7 +386,7 @@ public class ExpenseServiceImpl implements ExpenseService {
                 createdBy = ref != null ? ref.username() : "deleted-user";
             }
 
-            writer.printf("%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s%n",
+            writer.printf("%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s%n",
                     e.getId(),
                     e.getExpenseDate(),
                     escapeCsv(e.getReason()),
@@ -395,6 +396,7 @@ public class ExpenseServiceImpl implements ExpenseService {
                     e.getDueBalance(),
                     e.getCurrency(),
                     e.getQtyPurchased(),
+                    e.getPondId() == null ? "" : e.getPondId(),
                     escapeCsv(createdBy),
                     escapeCsv(e.getReceipt())
             );
