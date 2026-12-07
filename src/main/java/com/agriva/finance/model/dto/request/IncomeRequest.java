@@ -37,7 +37,11 @@ public class IncomeRequest {
     private IncomeCategory category;
 
     private UUID transactionId;
-
     private UUID pondId;
-
+    private String sourceType;
+    private UUID sourceId;
+    private String customerName;
+    private BigDecimal unitPrice;
+    private String quantityUnit;
+    private BigDecimal quantityWeightKg;
 }

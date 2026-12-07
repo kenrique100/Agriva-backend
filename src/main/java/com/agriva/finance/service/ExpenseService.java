@@ -43,4 +43,10 @@ public interface ExpenseService {
     void exportToCsv(UUID farmId, PrintWriter writer);
 
     ExpenseStatsResponse getStats(UUID farmId);
+
+    ExpenseResponse createLinked(ExpenseRequest request, UUID farmId, UUID userId);
+
+    Page<ExpenseResponse> listExpensesFiltered(UUID farmId, UUID pondId, String sourceType, Pageable pageable);
+
+    CursorPageResponse<ExpenseResponse> listExpensesByCursorFiltered(UUID farmId, UUID pondId, String sourceType, String cursor, int size);
 }

@@ -33,4 +33,11 @@ public class IncomeResponse {
     private String createdByEmail;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
+    private String sourceType;
+    private UUID sourceId;
+    private String customerName;
+    private BigDecimal unitPrice;
+    private String quantityUnit;
+    private BigDecimal quantityWeightKg;
+    private String pondName;
 }

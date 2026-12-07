@@ -34,4 +34,8 @@ public class ExpenseResponse {
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
     private UUID investmentId;
+    private String sourceType;
+    private UUID sourceId;
+    private String supplier;
+    private String pondName;
 }

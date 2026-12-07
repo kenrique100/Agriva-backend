@@ -25,8 +25,7 @@ import java.util.UUID;
 @RestController
 @RequestMapping("/api/v1/feeding/forecasts")
 @RequiredArgsConstructor
-@ConditionalOnProperty(name = "agriva.feeding.forecast.enabled",
-        havingValue = "true", matchIfMissing = true)
+@ConditionalOnProperty(name = "agriva.feeding.forecast.enabled", havingValue = "true", matchIfMissing = true)
 public class ForecastController {
 
     private final ForecastService forecastService;
@@ -36,8 +35,10 @@ public class ForecastController {
     public ResponseEntity<DemandForecastResponse> create(
             @AuthenticationPrincipal AuthenticatedUser u,
             @Valid @RequestBody DemandForecastRequest request) {
-        return ResponseEntity.status(HttpStatus.CREATED)
-                .body(forecastService.createForecast(request, u.farmId(), u.userId()));
+        return ResponseEntity
+                .status(HttpStatus.CREATED)
+                .body(forecastService.createForecast(
+                request, u.farmId(), u.userId()));
     }
 
     @GetMapping
@@ -46,8 +47,7 @@ public class ForecastController {
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size) {
         return ResponseEntity.ok(PageResponse.of(forecastService.listForecasts(
-                u.farmId(),
-                PageRequest.of(page, Math.min(size, 100),
+                u.farmId(), PageRequest.of(page, Math.min(size, 100),
                         Sort.by(Sort.Direction.DESC, "createdAt")))));
     }
 
@@ -64,8 +64,7 @@ public class ForecastController {
             @AuthenticationPrincipal AuthenticatedUser u,
             @PathVariable UUID id,
             @Valid @RequestBody UpdateDemandForecastRequest request) {
-        return ResponseEntity.ok(forecastService.updateForecast(
-                id, request, u.farmId(), u.userId()));
+        return ResponseEntity.ok(forecastService.updateForecast(id, request, u.farmId(), u.userId()));
     }
 
     @DeleteMapping("/{id}")
@@ -90,9 +89,7 @@ public class ForecastController {
             HttpStatus status = resp.isReplayed() ? HttpStatus.OK : HttpStatus.CREATED;
             return ResponseEntity.status(status).body(resp);
         } catch (IdempotencyKeyCollisionException e) {
-            ProduceFeedFromForecastResponse replay =
-                    forecastService.replayByKey(u.farmId(), e.getKey());
-            return ResponseEntity.ok(replay);
+            return ResponseEntity.ok(forecastService.replayByKey(u.farmId(), e.getKey()));
         }
     }
 }

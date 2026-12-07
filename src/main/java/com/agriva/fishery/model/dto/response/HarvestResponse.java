@@ -32,4 +32,13 @@ public class HarvestResponse {
     private UUID createdByUserId;
     private String createdByName;
     private LocalDateTime createdAt;
+    private String customerName;
+    private BigDecimal unitPrice;
+    private String saleCurrency;
+    private BigDecimal saleTotal;
+    private BigDecimal amountReceived;
+    private BigDecimal dueBalance;
+    private String incomeBookingStatus;
+    private String incomeBookingError;
+    private boolean voided;
 }

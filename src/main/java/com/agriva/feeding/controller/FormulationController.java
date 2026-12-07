@@ -21,8 +21,7 @@ import java.util.UUID;
 @RestController
 @RequestMapping("/api/v1/feeding/formulations")
 @RequiredArgsConstructor
-@ConditionalOnProperty(name = "agriva.feeding.formulation.enabled",
-        havingValue = "true", matchIfMissing = true)
+@ConditionalOnProperty(name = "agriva.feeding.formulation.enabled", havingValue = "true", matchIfMissing = true)
 public class FormulationController {
 
     private final FormulationService formulationService;
@@ -32,8 +31,8 @@ public class FormulationController {
     public ResponseEntity<FormulationResponse> create(
             @AuthenticationPrincipal AuthenticatedUser u,
             @Valid @RequestBody FormulationRequest request) {
-        return ResponseEntity.status(HttpStatus.CREATED)
-                .body(formulationService.createFormulation(request, u.farmId(), u.userId()));
+        return ResponseEntity.status(HttpStatus.CREATED).body(formulationService.createFormulation(
+                request, u.farmId(), u.userId()));
     }
 
     @GetMapping
@@ -42,8 +41,7 @@ public class FormulationController {
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size) {
         return ResponseEntity.ok(PageResponse.of(formulationService.listFormulations(
-                u.farmId(),
-                PageRequest.of(page, Math.min(size, 100),
+                u.farmId(), PageRequest.of(page, Math.min(size, 100),
                         Sort.by(Sort.Direction.DESC, "createdAt")))));
     }
 

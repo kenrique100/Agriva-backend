@@ -43,4 +43,10 @@ public interface IncomeService {
     IncomeStatsResponse getStats(UUID farmId);
 
     void exportToCsv(UUID farmId, PrintWriter writer);
+
+    IncomeResponse createLinked(IncomeRequest request, UUID farmId, UUID userId);
+
+    Page<IncomeResponse> listIncomeFiltered(UUID farmId, UUID pondId, String sourceType, Pageable pageable);
+
+    CursorPageResponse<IncomeResponse> listIncomeByCursorFiltered(UUID farmId, UUID pondId, String sourceType, String cursor, int size);
 }

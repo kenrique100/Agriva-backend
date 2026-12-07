@@ -52,11 +52,7 @@ public class FarmStoreController {
             @AuthenticationPrincipal AuthenticatedUser u,
             @Valid @RequestBody AdjustStoreRequest request) {
         farmStoreService.setAbsolute(
-                u.farmId(),
-                request.getQuantityOnHandKg(),
-                request.getReason(),
-                request.getExpectedVersion(),
-                u.userId());
+                u.farmId(), request.getQuantityOnHandKg(), request.getReason(), request.getExpectedVersion(), u.userId());
         return ResponseEntity.ok(productionService.getStore(u.farmId()));
     }
 
@@ -65,11 +61,7 @@ public class FarmStoreController {
     public ResponseEntity<FarmStoreResponse> applyDelta(
             @AuthenticationPrincipal AuthenticatedUser u,
             @Valid @RequestBody StoreDeltaRequest request) {
-        farmStoreService.applyDelta(
-                u.farmId(),
-                request.getDeltaKg(),
-                request.getReason(),
-                u.userId());
+        farmStoreService.applyDelta(u.farmId(), request.getDeltaKg(), request.getReason(), u.userId());
         return ResponseEntity.ok(productionService.getStore(u.farmId()));
     }
 }

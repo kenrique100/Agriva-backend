@@ -39,4 +39,10 @@ public class ExpenseRequest {
     private UUID transactionId;
 
     private UUID pondId;
+
+    private String sourceType;
+
+    private UUID sourceId;
+
+    private String supplier;
 }

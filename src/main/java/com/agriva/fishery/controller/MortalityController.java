@@ -32,7 +32,7 @@ public class MortalityController {
     private final MortalityService mortalityService;
 
     @PostMapping
-    @PreAuthorize("hasAnyRole('MASTER','ADMIN')")
+    @PreAuthorize("@fisheryAuthorization.canRecordMortality(authentication.principal)")
     public ResponseEntity<MortalityResponse> record(
             @AuthenticationPrincipal AuthenticatedUser u,
             @PathVariable UUID pondId,

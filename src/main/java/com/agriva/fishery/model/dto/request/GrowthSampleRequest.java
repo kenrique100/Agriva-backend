@@ -2,13 +2,11 @@ package com.agriva.fishery.model.dto.request;
 
 import jakarta.validation.constraints.*;
 import lombok.Data;
-
 import java.math.BigDecimal;
 import java.time.LocalDate;
 
 @Data
 public class GrowthSampleRequest {
-
     @NotBlank(message = "Species is required")
     @Size(max = 50)
     private String species;
@@ -22,6 +20,5 @@ public class GrowthSampleRequest {
     private Integer sampleSize;
 
     @NotNull(message = "Sampled date is required")
-    @PastOrPresent(message = "Sampled date cannot be in the future")
     private LocalDate sampledAt;
 }

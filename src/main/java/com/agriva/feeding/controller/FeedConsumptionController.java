@@ -29,7 +29,7 @@ public class FeedConsumptionController {
     private final FeedConsumptionService consumptionService;
 
     @PostMapping
-    @PreAuthorize("hasAnyRole('MASTER','ADMIN')")
+    @PreAuthorize("@fisheryAuthorization.canRecordFeeding(authentication.principal)")
     public ResponseEntity<FeedingEventResponse> feed(
             @AuthenticationPrincipal AuthenticatedUser u,
             @Valid @RequestBody FeedingRequest request) {

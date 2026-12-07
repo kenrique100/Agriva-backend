@@ -1,37 +1,24 @@
 package com.agriva.fishery.service.impl;
 
+import com.agriva.finance.api.FinancePostingPort;
 import com.agriva.fishery.mapper.FisheryOpsMapper;
 import com.agriva.fishery.mapper.PondMapper;
-import com.agriva.fishery.model.dto.request.AdjustStockRequest;
-import com.agriva.fishery.model.dto.request.HarvestRequest;
-import com.agriva.fishery.model.dto.request.PondStockRequest;
-import com.agriva.fishery.model.dto.request.TransferRequest;
-import com.agriva.fishery.model.dto.request.UpdateStockEntryRequest;
-import com.agriva.fishery.model.dto.response.HarvestResponse;
-import com.agriva.fishery.model.dto.response.TransferResponse;
+import com.agriva.fishery.model.dto.request.*;
+import com.agriva.fishery.model.dto.response.*;
 import com.agriva.fishery.model.entity.Harvest;
+import com.agriva.fishery.model.entity.HarvestPayment;
 import com.agriva.fishery.model.entity.Pond;
 import com.agriva.fishery.model.entity.PondStock;
 import com.agriva.fishery.model.entity.PondStockMovement;
 import com.agriva.fishery.model.enums.StockMovementType;
-import com.agriva.fishery.repository.FisheryHarvestRepository;
-import com.agriva.fishery.repository.GrowthSampleRepository;
-import com.agriva.fishery.repository.PondRepository;
-import com.agriva.fishery.repository.PondStockMovementRepository;
-import com.agriva.fishery.repository.PondStockRepository;
-import com.agriva.fishery.service.FisheryBatchService;
-import com.agriva.fishery.service.PondStockService;
-import com.agriva.fishery.service.StockUpsertResult;
-import com.agriva.fishery.service.TreatmentService;
+import com.agriva.fishery.repository.*;
+import com.agriva.fishery.service.*;
 import com.agriva.fishery.util.FishStageResolver;
 import com.agriva.fishery.util.SpeciesNormalizer;
-import com.agriva.shared.exception.BusinessException;
-import com.agriva.shared.exception.HarvestDuringWithdrawalException;
-import com.agriva.shared.exception.InactivePondException;
-import com.agriva.shared.exception.InsufficientPondStockException;
-import com.agriva.shared.exception.OptimisticLockException;
-import com.agriva.shared.exception.PondNotFoundException;
+import com.agriva.shared.exception.*;
+import com.agriva.shared.models.enums.Currency;
 import com.agriva.shared.port.PersonnelLookupPort;
+import com.agriva.shared.utils.FarmClock;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
@@ -43,13 +30,8 @@ import java.io.PrintWriter;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
-import java.util.Collection;
-import java.util.HashMap;
-import java.util.Map;
-import java.util.Objects;
-import java.util.Optional;
-import java.util.Set;
-import java.util.UUID;
+import java.time.LocalDateTime;
+import java.util.*;
 import java.util.stream.Collectors;
 
 @Service
@@ -62,145 +44,64 @@ public class PondStockServiceImpl implements PondStockService {
     private final PondStockMovementRepository movementRepository;
     private final GrowthSampleRepository growthSampleRepository;
     private final FisheryHarvestRepository harvestRepository;
-    private final TreatmentService treatmentService;
+    private final HarvestPaymentRepository paymentRepository;
+    private final UnifiedWithdrawalService unifiedWithdrawalService;
     private final FisheryBatchService batchService;
     private final FishStageResolver stageResolver;
     private final PondMapper pondMapper;
     private final FisheryOpsMapper fisheryOpsMapper;
     private final PersonnelLookupPort personnelLookupPort;
+    private final FarmClock farmClock;
+    private final FcrService fcrService;
+    private final FinancePostingPort financePostingPort;
+    private final CostBookingService costBookingService;
 
     @Override
     @Transactional
-    public StockUpsertResult addStock(UUID pondId, PondStockRequest request,
-                                      UUID farmId, UUID userId) {
+    public StockUpsertResult addStock(UUID pondId, PondStockRequest request, UUID farmId, UUID userId) {
         Pond pond = loadActivePond(pondId, farmId);
         String normalizedSpecies = SpeciesNormalizer.normalize(request.getSpecies());
-        if (normalizedSpecies == null) {
-            throw new BusinessException("Species is required");
-        }
+        if (normalizedSpecies == null) throw new BusinessException("Species is required");
 
         long incomingQty = request.getQuantity() == null ? 0L : request.getQuantity();
-        if (incomingQty <= 0L) {
-            throw new BusinessException("Quantity must be greater than zero");
-        }
-        LocalDate eventDate = request.getStockedAt() != null
-                ? request.getStockedAt()
-                : LocalDate.now();
+        if (incomingQty <= 0L) throw new BusinessException("Quantity must be greater than zero");
 
-        Optional<PondStock> existing =
-                stockRepository.findByPondIdAndSpeciesForUpdate(pond.getId(), normalizedSpecies);
+        LocalDate eventDate = request.getStockedAt() != null ? request.getStockedAt() : farmClock.today(farmId);
+        if (eventDate.isAfter(farmClock.today(farmId))) throw new BusinessException("Stocking date cannot be in the future");
+
+        Optional<PondStock> existing = stockRepository.findByPondIdAndSpeciesForUpdate(pond.getId(), normalizedSpecies);
+        PondStock saved;
 
         if (existing.isPresent()) {
             PondStock stock = existing.get();
             long previousQty = stock.getQuantity() == null ? 0L : stock.getQuantity();
             long mergedQty = previousQty + incomingQty;
-
-            BigDecimal mergedAvg = weightedAverage(
-                    stock.getAverageWeightG(), previousQty,
-                    request.getAverageWeightG(), incomingQty);
+            BigDecimal mergedAvg = weightedAverage(stock.getAverageWeightG(), previousQty, request.getAverageWeightG(), incomingQty);
 
             stock.setQuantity(mergedQty);
             stock.setAverageWeightG(mergedAvg);
-            if (request.getStage() != null) {
-                stock.setStage(request.getStage());
-            }
-            if (request.getStockedAt() != null
-                    && (stock.getStockedAt() == null
-                    || request.getStockedAt().isBefore(stock.getStockedAt()))) {
+            if (request.getStage() != null) stock.setStage(request.getStage());
+            if (request.getStockedAt() != null && (stock.getStockedAt() == null || request.getStockedAt().isBefore(stock.getStockedAt()))) {
                 stock.setStockedAt(request.getStockedAt());
             }
-            PondStock saved = stockRepository.save(stock);
-
-            writeMovement(pond, saved.getSpecies(), StockMovementType.STOCKING,
-                    incomingQty, request.getAverageWeightG(), null,
-                    eventDate, "Restock", userId, null, null);
-
+            saved = stockRepository.save(stock);
+            writeMovement(pond, saved.getSpecies(), StockMovementType.STOCKING, incomingQty, request.getAverageWeightG(), null, eventDate, "Restock", userId, null, null);
             batchService.createBatch(farmId, pondId, normalizedSpecies, incomingQty, eventDate);
-
-            log.info("Merged stocking of {} {} into pond {} (was {}, now {})",
-                    incomingQty, saved.getSpecies(), pondId, previousQty, mergedQty);
-            return new StockUpsertResult(pondMapper.toStockResponse(saved), false);
+            log.info("Merged stocking of {} {} into pond {} (was {}, now {})", incomingQty, saved.getSpecies(), pondId, previousQty, mergedQty);
+        } else {
+            PondStock fresh = PondStock.builder()
+                    .pondId(pond.getId()).species(normalizedSpecies).quantity(incomingQty)
+                    .averageWeightG(request.getAverageWeightG()).stage(request.getStage()).stockedAt(eventDate).build();
+            saved = stockRepository.save(fresh);
+            writeMovement(pond, saved.getSpecies(), StockMovementType.STOCKING, incomingQty, request.getAverageWeightG(), null, eventDate, "Initial stocking", userId, null, null);
+            batchService.createBatch(farmId, pondId, normalizedSpecies, incomingQty, eventDate);
         }
 
-        PondStock fresh = PondStock.builder()
-                .pondId(pond.getId())
-                .species(normalizedSpecies)
-                .quantity(incomingQty)
-                .averageWeightG(request.getAverageWeightG())
-                .stage(request.getStage())
-                .stockedAt(eventDate)
-                .build();
-        PondStock saved = stockRepository.save(fresh);
-
-        writeMovement(pond, saved.getSpecies(), StockMovementType.STOCKING,
-                incomingQty, request.getAverageWeightG(), null,
-                eventDate, "Initial stocking", userId, null, null);
-
-        batchService.createBatch(farmId, pondId, normalizedSpecies, incomingQty, eventDate);
-
-        log.info("Created stock row for {} {} in pond {} (qty={})",
-                incomingQty, saved.getSpecies(), pondId, incomingQty);
-        return new StockUpsertResult(pondMapper.toStockResponse(saved), true);
-    }
-
-    @Override
-    @Transactional
-    public PondStock decrementForMortality(Pond pond, String species, long quantity,
-                                           LocalDate occurredOn, String reason,
-                                           UUID userId, UUID mortalityRecordId) {
-        String normalized = SpeciesNormalizer.normalize(species);
-        if (normalized == null) {
-            throw new BusinessException("Species is required");
+        if (request.getCost() != null && request.getCost().getAmount() != null) {
+            costBookingService.createOrUpdate(farmId, pondId, "LIVESTOCK_PURCHASE", saved.getId(), request.getCost().getAmount(), request.getCost().getCurrency());
         }
 
-        PondStock stock = stockRepository
-                .findByPondIdAndSpeciesForUpdate(pond.getId(), normalized)
-                .orElseThrow(() -> new BusinessException(
-                        "No stock for species '" + normalized + "' in pond " + pond.getId()));
-
-        validateEventDate(stock, occurredOn, "Mortality date");
-
-        long current = stock.getQuantity() == null ? 0L : stock.getQuantity();
-        if (quantity <= 0L) {
-            throw new BusinessException("Mortality quantity must be greater than zero");
-        }
-        if (current < quantity) {
-            throw new InsufficientPondStockException(normalized, quantity, current);
-        }
-
-        stock.setQuantity(current - quantity);
-        PondStock saved = stockRepository.save(stock);
-
-        writeMovement(pond, saved.getSpecies(), StockMovementType.MORTALITY,
-                -quantity, null, null, occurredOn, reason,
-                userId, mortalityRecordId, null);
-
-        batchService.decrementFifo(pond.getFarmId(), pond.getId(), normalized, quantity);
-
-        return saved;
-    }
-
-    @Override
-    @Transactional
-    public void applyGrowthSampleIfNewer(Pond pond, String species,
-                                         BigDecimal averageWeightG, LocalDate sampledAt) {
-        String normalized = SpeciesNormalizer.normalize(species);
-        if (normalized == null) return;
-
-        Optional<LocalDate> latest =
-                growthSampleRepository.findLatestSampleDate(pond.getId(), normalized);
-        if (latest.isPresent() && sampledAt.isBefore(latest.get())) {
-            log.debug("Skipping stock weight update for pond {} {} — back-dated sample {} < {}",
-                    pond.getId(), normalized, sampledAt, latest.get());
-            return;
-        }
-
-        stockRepository.findByPondIdAndSpeciesForUpdate(pond.getId(), normalized)
-                .ifPresent(stock -> {
-                    stock.setAverageWeightG(averageWeightG);
-                    stock.setStage(stageResolver.resolve(averageWeightG));
-                    stockRepository.save(stock);
-                });
+        return new StockUpsertResult(pondMapper.toStockResponse(saved), existing.isEmpty());
     }
 
     @Override
@@ -209,165 +110,234 @@ public class PondStockServiceImpl implements PondStockService {
         Pond pond = loadActivePond(pondId, farmId);
         String species = SpeciesNormalizer.normalize(request.getSpecies());
         if (species == null) throw new BusinessException("Species is required");
-        if (request.getQuantity() == null || request.getQuantity() <= 0L) {
-            throw new BusinessException("Quantity must be greater than zero");
-        }
+        if (request.getQuantity() == null || request.getQuantity() <= 0L) throw new BusinessException("Quantity must be greater than zero");
 
-        PondStock stock = stockRepository
-                .findByPondIdAndSpeciesForUpdate(pondId, species)
-                .orElseThrow(() -> new BusinessException(
-                        "No stock for species '" + species + "' in pond " + pondId));
+        PondStock stock = stockRepository.findByPondIdAndSpeciesForUpdate(pondId, species)
+                .orElseThrow(() -> new BusinessException("No stock for species '" + species + "' in pond " + pondId));
 
-        validateEventDate(stock, request.getHarvestedAt(), "Harvest date");
+        LocalDate harvestedAt = request.getHarvestedAt() != null ? request.getHarvestedAt() : farmClock.today(farmId);
+        if (harvestedAt.isAfter(farmClock.today(farmId))) throw new BusinessException("Harvest date cannot be in the future");
+        validateEventDate(stock, harvestedAt, "Harvest date");
 
-        LocalDate withdrawalEndsOn = treatmentService.activeWithdrawalEndsOn(
-                farmId, pondId, species, request.getHarvestedAt());
+        // Unified guard: covers medication AND water treatment withdrawals
+        LocalDate withdrawalEndsOn = unifiedWithdrawalService.activeWithdrawalEndsOn(farmId, pondId, species, harvestedAt);
         if (withdrawalEndsOn != null) {
-            if (!request.isOverrideWithdrawal()) {
-                throw new HarvestDuringWithdrawalException(species, withdrawalEndsOn);
+            if (!request.isOverrideWithdrawal()) throw new HarvestDuringWithdrawalException(species, withdrawalEndsOn);
+            String overrideReason = request.getOverrideReason() == null ? null : request.getOverrideReason().trim();
+            if (overrideReason == null || overrideReason.length() < 4 || overrideReason.length() > 500) {
+                throw new BusinessException("overrideReason (4-500 characters) is required when bypassing a withdrawal period");
             }
-            String overrideReason = request.getOverrideReason() == null
-                    ? null : request.getOverrideReason().trim();
-            if (overrideReason == null
-                    || overrideReason.length() < 4
-                    || overrideReason.length() > 500) {
-                throw new BusinessException(
-                        "overrideReason (4-500 characters) is required when bypassing a withdrawal period");
-            }
-            log.warn("Harvest of {} {} on pond {} OVERRIDES withdrawal ending {} (reason={}, user={})",
-                    request.getQuantity(), species, pondId, withdrawalEndsOn, overrideReason, userId);
         }
 
         long current = stock.getQuantity() == null ? 0L : stock.getQuantity();
-        if (current < request.getQuantity()) {
-            throw new InsufficientPondStockException(species, request.getQuantity(), current);
-        }
+        if (current < request.getQuantity()) throw new InsufficientPondStockException(species, request.getQuantity(), current);
 
         stock.setQuantity(current - request.getQuantity());
         stockRepository.save(stock);
 
-        Harvest record = harvestRepository.save(Harvest.builder()
-                .farmId(farmId)
-                .pondId(pondId)
-                .species(species)
-                .quantity(request.getQuantity())
-                .totalWeightKg(request.getTotalWeightKg())
-                .harvestedAt(request.getHarvestedAt())
-                .buyer(request.getBuyer())
-                .notes(request.getNotes())
-                .linkedIncomeId(request.getLinkedIncomeId())
-                .overrideWithdrawal(request.isOverrideWithdrawal())
-                .overrideReason(request.getOverrideReason())
-                .createdByUserId(userId)
-                .build());
-
-        String movementReason = request.getBuyer() != null
-                ? "Harvest to " + request.getBuyer()
-                : "Harvest";
-        if (request.isOverrideWithdrawal()) {
-            movementReason += " (withdrawal override)";
+        BigDecimal avgWeight = null;
+        if (request.getTotalWeightKg() != null && request.getQuantity() > 0) {
+            avgWeight = request.getTotalWeightKg().multiply(BigDecimal.valueOf(1000))
+                    .divide(BigDecimal.valueOf(request.getQuantity()), 3, RoundingMode.HALF_UP);
         }
 
-        writeMovement(pond, species, StockMovementType.HARVEST,
-                -request.getQuantity(), null, request.getTotalWeightKg(),
-                request.getHarvestedAt(), movementReason, userId,
-                record.getId(), null);
+        Harvest record = Harvest.builder()
+                .farmId(farmId).pondId(pondId).species(species).quantity(request.getQuantity())
+                .totalWeightKg(request.getTotalWeightKg()).harvestedAt(harvestedAt)
+                .buyer(request.getBuyer()).notes(request.getNotes()).linkedIncomeId(request.getLinkedIncomeId())
+                .overrideWithdrawal(request.isOverrideWithdrawal()).overrideReason(request.getOverrideReason())
+                .avgWeightG(avgWeight).createdByUserId(userId).build();
 
+        if (request.getSale() != null && request.getSale().isBook()) {
+            var sale = request.getSale();
+            BigDecimal total = sale.getUnitPrice().multiply(request.getTotalWeightKg() != null ? request.getTotalWeightKg() : BigDecimal.ZERO);
+
+            record.setCustomerName(sale.getCustomerName() != null ? sale.getCustomerName() : request.getBuyer());
+            record.setUnitPrice(sale.getUnitPrice());
+            record.setSaleCurrency(sale.getCurrency());
+            record.setSaleTotal(total);
+            record.setAmountReceived(sale.getAmountReceived() != null ? sale.getAmountReceived() : BigDecimal.ZERO);
+
+            try {
+                var cmd = new FinancePostingPort.IncomeCommand(
+                        farmId, userId, pondId, "Fish sales",
+                        record.getAmountReceived(), sale.getExpectedAmount() != null ? sale.getExpectedAmount() : total,
+                        sale.getCurrency(), "FISHERY_HARVEST", record.getId(), record.getCustomerName(),
+                        sale.getUnitPrice(), "KG", request.getTotalWeightKg(), request.getHarvestedAt()
+                );
+                var result = financePostingPort.postIncome(cmd);
+                record.setIncomeBookingStatus(result.status().name());
+                record.setLinkedIncomeId(result.id());
+            } catch (Exception e) {
+                record.setIncomeBookingStatus("UNBOOKED");
+                record.setIncomeBookingError(e.getMessage());
+            }
+        }
+
+        Harvest saved = harvestRepository.save(record);
+
+        String movementReason = request.getBuyer() != null ? "Harvest to " + request.getBuyer() : "Harvest";
+        if (request.isOverrideWithdrawal()) movementReason += " (withdrawal override)";
+
+        writeMovement(pond, species, StockMovementType.HARVEST, -request.getQuantity(), null, request.getTotalWeightKg(), harvestedAt, movementReason, userId, saved.getId(), null);
         batchService.decrementFifo(farmId, pondId, species, request.getQuantity());
 
-        log.info("Harvest {} recorded for pond {} — {} {} ({} kg)",
-                record.getId(), pondId, request.getQuantity(), species,
-                request.getTotalWeightKg());
-        return record;
+        return saved;
     }
 
     @Override
     @Transactional
-    public TransferResponse transfer(UUID fromPondId, TransferRequest request,
-                                     UUID farmId, UUID userId) {
-        if (fromPondId.equals(request.getToPondId())) {
-            throw new BusinessException("Cannot transfer to the same pond");
+    public Harvest addPayment(UUID pondId, UUID harvestId, HarvestPaymentRequest request, UUID farmId, UUID userId) {
+        loadActivePond(pondId, farmId);
+
+        Harvest harvest = harvestRepository.findById(harvestId)
+                .filter(h -> h.getFarmId().equals(farmId) && h.getPondId().equals(pondId))
+                .orElseThrow(() -> new BusinessException("Harvest not found or does not belong to pond"));
+
+        if (harvest.getVoidedAt() != null) throw new BusinessException("Cannot add payment to a voided harvest");
+
+        HarvestPayment payment = HarvestPayment.builder()
+                .farmId(farmId).harvestId(harvestId).amount(request.getAmount())
+                .currency(harvest.getSaleCurrency() != null ? harvest.getSaleCurrency() : Currency.XAF)
+                .receivedOn(request.getReceivedOn()).notes(request.getNotes()).createdByUserId(userId)
+                .build();
+        paymentRepository.save(payment);
+
+        BigDecimal totalReceived = paymentRepository.sumAmountByHarvestId(harvestId);
+        harvest.setAmountReceived(totalReceived != null ? totalReceived : BigDecimal.ZERO);
+        harvestRepository.save(harvest);
+
+        if (harvest.getLinkedIncomeId() != null) {
+            financePostingPort.updateIncomePayment(harvestId, harvest.getAmountReceived());
         }
+        return harvest;
+    }
+
+    @Override
+    @Transactional
+    public void voidHarvest(UUID pondId, UUID harvestId, HarvestVoidRequest request, UUID farmId, UUID userId) {
+        Pond pond = loadActivePond(pondId, farmId);
+
+        Harvest harvest = harvestRepository.findById(harvestId)
+                .filter(h -> h.getFarmId().equals(farmId) && h.getPondId().equals(pondId))
+                .orElseThrow(() -> new BusinessException("Harvest not found or does not belong to pond"));
+
+        if (harvest.getVoidedAt() != null) throw new BusinessException("Harvest is already voided");
+
+        BigDecimal totalPayments = paymentRepository.sumAmountByHarvestId(harvestId);
+        if (totalPayments != null && totalPayments.signum() > 0) throw new BusinessException("Cannot void a harvest with recorded payments");
+
+        if (harvest.getLinkedIncomeId() != null) financePostingPort.reverse("FISHERY_HARVEST", harvestId);
+
+        PondStock stock = stockRepository.findByPondIdAndSpeciesForUpdate(harvest.getPondId(), harvest.getSpecies())
+                .orElseGet(() -> PondStock.builder().pondId(harvest.getPondId()).species(harvest.getSpecies()).quantity(0L).stockedAt(harvest.getHarvestedAt()).build());
+
+        stock.setQuantity(stock.getQuantity() + harvest.getQuantity());
+        stockRepository.save(stock);
+
+        writeMovement(pond, harvest.getSpecies(), StockMovementType.VOID, harvest.getQuantity(), null, null, harvest.getHarvestedAt(), "Voided harvest: " + request.getReason(), userId, harvest.getId(), null);
+        batchService.createBatch(farmId, harvest.getPondId(), harvest.getSpecies(), harvest.getQuantity(), harvest.getHarvestedAt());
+
+        harvest.setVoidedAt(LocalDateTime.now());
+        harvest.setVoidReason(request.getReason());
+        harvest.setVoidedByUserId(userId);
+        harvestRepository.save(harvest);
+    }
+
+    @Override
+    @Transactional
+    public PondStock decrementForMortality(Pond pond, String species, long quantity, LocalDate occurredOn, String reason, UUID userId, UUID mortalityRecordId) {
+        String normalized = SpeciesNormalizer.normalize(species);
+        if (normalized == null) throw new BusinessException("Species is required");
+
+        PondStock stock = stockRepository.findByPondIdAndSpeciesForUpdate(pond.getId(), normalized)
+                .orElseThrow(() -> new BusinessException("No stock for species '" + normalized + "' in pond " + pond.getId()));
+
+        LocalDate eventDate = occurredOn != null ? occurredOn : farmClock.today(pond.getFarmId());
+        if (eventDate.isAfter(farmClock.today(pond.getFarmId()))) throw new BusinessException("Mortality date cannot be in the future");
+
+        validateEventDate(stock, eventDate, "Mortality date");
+
+        long current = stock.getQuantity() == null ? 0L : stock.getQuantity();
+        if (quantity <= 0L) throw new BusinessException("Mortality quantity must be greater than zero");
+        if (current < quantity) throw new InsufficientPondStockException(normalized, quantity, current);
+
+        stock.setQuantity(current - quantity);
+        PondStock saved = stockRepository.save(stock);
+        writeMovement(pond, saved.getSpecies(), StockMovementType.MORTALITY, -quantity, null, null, eventDate, reason, userId, mortalityRecordId, null);
+        batchService.decrementFifo(pond.getFarmId(), pond.getId(), normalized, quantity);
+        return saved;
+    }
+
+    @Override
+    @Transactional
+    public void applyGrowthSampleIfNewer(Pond pond, String species, BigDecimal averageWeightG, LocalDate sampledAt) {
+        String normalized = SpeciesNormalizer.normalize(species);
+        if (normalized == null) return;
+
+        LocalDate eventDate = sampledAt != null ? sampledAt : farmClock.today(pond.getFarmId());
+        Optional<LocalDate> latest = growthSampleRepository.findLatestSampleDate(pond.getId(), normalized);
+        if (latest.isPresent() && eventDate.isBefore(latest.get())) {
+            log.debug("Skipping stock weight update for pond {} {} — back-dated sample {} < {}", pond.getId(), normalized, eventDate, latest.get());
+            return;
+        }
+
+        stockRepository.findByPondIdAndSpeciesForUpdate(pond.getId(), normalized).ifPresent(stock -> {
+            stock.setAverageWeightG(averageWeightG);
+            stock.setStage(stageResolver.resolve(averageWeightG));
+            stockRepository.save(stock);
+        });
+    }
+
+    @Override
+    @Transactional
+    public TransferResponse transfer(UUID fromPondId, TransferRequest request, UUID farmId, UUID userId) {
+        if (fromPondId.equals(request.getToPondId())) throw new BusinessException("Cannot transfer to the same pond");
         String species = SpeciesNormalizer.normalize(request.getSpecies());
         if (species == null) throw new BusinessException("Species is required");
-        if (request.getQuantity() == null || request.getQuantity() <= 0L) {
-            throw new BusinessException("Quantity must be greater than zero");
-        }
+        if (request.getQuantity() == null || request.getQuantity() <= 0L) throw new BusinessException("Quantity must be greater than zero");
 
         Pond fromPond = loadActivePond(fromPondId, farmId);
-        Pond toPond   = loadActivePond(request.getToPondId(), farmId);
+        Pond toPond = loadActivePond(request.getToPondId(), farmId);
 
-        Pond firstToLock  = fromPondId.compareTo(request.getToPondId()) < 0 ? fromPond : toPond;
+        Pond firstToLock = fromPondId.compareTo(request.getToPondId()) < 0 ? fromPond : toPond;
         Pond secondToLock = firstToLock == fromPond ? toPond : fromPond;
-        pondRepository.findByIdAndFarmIdLiveForUpdate(firstToLock.getId(), farmId)
-                .orElseThrow(() -> new PondNotFoundException("Pond not found"));
-        pondRepository.findByIdAndFarmIdLiveForUpdate(secondToLock.getId(), farmId)
-                .orElseThrow(() -> new PondNotFoundException("Pond not found"));
+        pondRepository.findByIdAndFarmIdLiveForUpdate(firstToLock.getId(), farmId).orElseThrow(() -> new PondNotFoundException("Pond not found"));
+        pondRepository.findByIdAndFarmIdLiveForUpdate(secondToLock.getId(), farmId).orElseThrow(() -> new PondNotFoundException("Pond not found"));
 
-        PondStock fromStock = stockRepository
-                .findByPondIdAndSpeciesForUpdate(fromPondId, species)
-                .orElseThrow(() -> new BusinessException(
-                        "No stock for species '" + species + "' in source pond " + fromPondId));
+        PondStock fromStock = stockRepository.findByPondIdAndSpeciesForUpdate(fromPondId, species)
+                .orElseThrow(() -> new BusinessException("No stock for species '" + species + "' in source pond " + fromPondId));
 
-        validateEventDate(fromStock, request.getOccurredOn(), "Transfer date");
+        LocalDate occurredOn = request.getOccurredOn() != null ? request.getOccurredOn() : farmClock.today(farmId);
+        if (occurredOn.isAfter(farmClock.today(farmId))) throw new BusinessException("Transfer date cannot be in the future");
+        validateEventDate(fromStock, occurredOn, "Transfer date");
 
         long current = fromStock.getQuantity() == null ? 0L : fromStock.getQuantity();
-        if (current < request.getQuantity()) {
-            throw new InsufficientPondStockException(species, request.getQuantity(), current);
-        }
+        if (current < request.getQuantity()) throw new InsufficientPondStockException(species, request.getQuantity(), current);
 
         fromStock.setQuantity(current - request.getQuantity());
         PondStock savedFrom = stockRepository.save(fromStock);
 
-        PondStock toStock = stockRepository
-                .findByPondIdAndSpeciesForUpdate(request.getToPondId(), species)
-                .orElseGet(() -> PondStock.builder()
-                        .pondId(request.getToPondId())
-                        .species(species)
-                        .quantity(0L)
-                        .stockedAt(request.getOccurredOn())
-                        .build());
+        PondStock toStock = stockRepository.findByPondIdAndSpeciesForUpdate(request.getToPondId(), species)
+                .orElseGet(() -> PondStock.builder().pondId(request.getToPondId()).species(species).quantity(0L).stockedAt(occurredOn).build());
 
         long destCurrent = toStock.getQuantity() == null ? 0L : toStock.getQuantity();
-        BigDecimal incomingWeight = request.getAverageWeightG() != null
-                ? request.getAverageWeightG()
-                : fromStock.getAverageWeightG();
+        BigDecimal incomingWeight = request.getAverageWeightG() != null ? request.getAverageWeightG() : fromStock.getAverageWeightG();
         long newDestQty = destCurrent + request.getQuantity();
-        BigDecimal mergedDestAvg = weightedAverage(
-                toStock.getAverageWeightG(), destCurrent,
-                incomingWeight, request.getQuantity());
+        BigDecimal mergedDestAvg = weightedAverage(toStock.getAverageWeightG(), destCurrent, incomingWeight, request.getQuantity());
 
         toStock.setQuantity(newDestQty);
         toStock.setAverageWeightG(mergedDestAvg);
-        if (toStock.getStockedAt() == null) {
-            toStock.setStockedAt(request.getOccurredOn());
-        }
+        if (toStock.getStockedAt() == null) toStock.setStockedAt(occurredOn);
         PondStock savedTo = stockRepository.save(toStock);
 
-        writeMovement(fromPond, species, StockMovementType.TRANSFER_OUT,
-                -request.getQuantity(), request.getAverageWeightG(), null,
-                request.getOccurredOn(),
-                request.getReason() != null ? request.getReason() : "Transfer out",
-                userId, null, request.getToPondId());
-
-        writeMovement(toPond, species, StockMovementType.TRANSFER_IN,
-                request.getQuantity(), incomingWeight, null,
-                request.getOccurredOn(),
-                request.getReason() != null ? request.getReason() : "Transfer in",
-                userId, null, fromPondId);
+        writeMovement(fromPond, species, StockMovementType.TRANSFER_OUT, -request.getQuantity(), request.getAverageWeightG(), null, occurredOn, request.getReason() != null ? request.getReason() : "Transfer out", userId, null, request.getToPondId());
+        writeMovement(toPond, species, StockMovementType.TRANSFER_IN, request.getQuantity(), incomingWeight, null, occurredOn, request.getReason() != null ? request.getReason() : "Transfer in", userId, null, fromPondId);
 
         batchService.decrementFifo(farmId, fromPondId, species, request.getQuantity());
-        batchService.createBatch(farmId, request.getToPondId(), species,
-                request.getQuantity(), request.getOccurredOn());
+        batchService.createBatch(farmId, request.getToPondId(), species, request.getQuantity(), occurredOn);
 
-        log.info("Transfer of {} {} from pond {} to pond {} ({} -> {})",
-                request.getQuantity(), species, fromPondId, request.getToPondId(),
-                current, savedFrom.getQuantity());
-
-        return TransferResponse.builder()
-                .fromStock(pondMapper.toStockResponse(savedFrom))
-                .toStock(pondMapper.toStockResponse(savedTo))
-                .build();
+        return TransferResponse.builder().fromStock(pondMapper.toStockResponse(savedFrom)).toStock(pondMapper.toStockResponse(savedTo)).build();
     }
 
     @Override
@@ -376,214 +346,150 @@ public class PondStockServiceImpl implements PondStockService {
         Pond pond = loadActivePond(pondId, farmId);
         String species = SpeciesNormalizer.normalize(request.getSpecies());
         if (species == null) throw new BusinessException("Species is required");
-        if (request.getReason() == null || request.getReason().trim().length() < 4) {
-            throw new BusinessException("Reason must be 4-500 characters");
-        }
-        if (request.getDeltaQuantity() == null && request.getNewQuantity() == null) {
-            throw new BusinessException("Either deltaQuantity or newQuantity must be provided");
-        }
-        if (request.getDeltaQuantity() != null && request.getNewQuantity() != null) {
-            throw new BusinessException("Provide only one of deltaQuantity or newQuantity");
-        }
+        if (request.getReason() == null || request.getReason().trim().length() < 4) throw new BusinessException("Reason must be 4-500 characters");
+        if (request.getDeltaQuantity() == null && request.getNewQuantity() == null) throw new BusinessException("Either deltaQuantity or newQuantity must be provided");
+        if (request.getDeltaQuantity() != null && request.getNewQuantity() != null) throw new BusinessException("Provide only one of deltaQuantity or newQuantity");
 
-        PondStock stock = stockRepository
-                .findByPondIdAndSpeciesForUpdate(pondId, species)
-                .orElseThrow(() -> new BusinessException(
-                        "No stock for species '" + species + "' in pond " + pondId));
+        PondStock stock = stockRepository.findByPondIdAndSpeciesForUpdate(pondId, species)
+                .orElseThrow(() -> new BusinessException("No stock for species '" + species + "' in pond " + pondId));
 
-        if (request.getExpectedVersion() != null
-                && !request.getExpectedVersion().equals(stock.getVersion())) {
+        if (request.getExpectedVersion() != null && !request.getExpectedVersion().equals(stock.getVersion())) {
             throw new OptimisticLockException(request.getExpectedVersion(), stock.getVersion());
         }
 
         long current = stock.getQuantity() == null ? 0L : stock.getQuantity();
-        long target;
-        long delta;
-        if (request.getDeltaQuantity() != null) {
-            delta = request.getDeltaQuantity();
-            target = current + delta;
-        } else {
-            target = request.getNewQuantity();
-            delta = target - current;
-        }
+        long target; long delta;
+        if (request.getDeltaQuantity() != null) { delta = request.getDeltaQuantity(); target = current + delta; }
+        else { target = request.getNewQuantity(); delta = target - current; }
         if (target < 0) throw new BusinessException("Adjustment would make stock negative");
         if (delta == 0) throw new BusinessException("Adjustment would not change quantity");
 
         stock.setQuantity(target);
         PondStock saved = stockRepository.save(stock);
-
-        writeMovement(pond, species, StockMovementType.ADJUSTMENT,
-                delta, null, null, LocalDate.now(),
-                request.getReason().trim(), userId, null, null);
-
-        log.info("Adjusted pond {} {} from {} to {} (delta={}); cohorts untouched",
-                pondId, species, current, target, delta);
+        writeMovement(pond, species, StockMovementType.ADJUSTMENT, delta, null, null, farmClock.today(farmId), request.getReason().trim(), userId, null, null);
         return saved;
     }
 
     @Override
     @Transactional
-    public PondStock updateStockEntry(UUID pondId, UUID stockId,
-                                      UpdateStockEntryRequest request,
-                                      UUID farmId, UUID userId) {
-        loadActivePond(pondId, farmId); // access + active check
-
-        PondStock stock = stockRepository.findById(stockId)
-                .filter(s -> s.getPondId().equals(pondId))
+    public PondStock updateStockEntry(UUID pondId, UUID stockId, UpdateStockEntryRequest request, UUID farmId, UUID userId) {
+        loadActivePond(pondId, farmId);
+        PondStock stock = stockRepository.findById(stockId).filter(s -> s.getPondId().equals(pondId))
                 .orElseThrow(() -> new BusinessException("Stock row not found: " + stockId));
 
-        if (request.getExpectedVersion() != null
-                && !request.getExpectedVersion().equals(stock.getVersion())) {
+        if (request.getExpectedVersion() != null && !request.getExpectedVersion().equals(stock.getVersion())) {
             throw new OptimisticLockException(request.getExpectedVersion(), stock.getVersion());
         }
-        if (request.getAverageWeightG() == null && request.getStage() == null) {
-            throw new BusinessException("At least one of averageWeightG or stage is required");
-        }
+        if (request.getAverageWeightG() == null && request.getStage() == null) throw new BusinessException("At least one of averageWeightG or stage is required");
 
-        if (request.getAverageWeightG() != null) {
-            stock.setAverageWeightG(request.getAverageWeightG());
-        }
-        if (request.getStage() != null) {
-            stock.setStage(request.getStage());
-        }
+        if (request.getAverageWeightG() != null) stock.setAverageWeightG(request.getAverageWeightG());
+        if (request.getStage() != null) stock.setStage(request.getStage());
         return stockRepository.save(stock);
     }
 
     @Override
     @Transactional
-    public PondStock restoreForMortalityVoid(Pond pond, String species, long quantity,
-                                             LocalDate occurredOn, String reason,
-                                             UUID userId, UUID mortalityRecordId) {
+    public PondStock restoreForMortalityVoid(Pond pond, String species, long quantity, LocalDate occurredOn, String reason, UUID userId, UUID mortalityRecordId) {
         String normalized = SpeciesNormalizer.normalize(species);
         if (normalized == null) throw new BusinessException("Species is required");
 
-        PondStock stock = stockRepository
-                .findByPondIdAndSpeciesForUpdate(pond.getId(), normalized)
-                .orElseGet(() -> PondStock.builder()
-                        .pondId(pond.getId())
-                        .species(normalized)
-                        .quantity(0L)
-                        .stockedAt(occurredOn)
-                        .build());
+        PondStock stock = stockRepository.findByPondIdAndSpeciesForUpdate(pond.getId(), normalized)
+                .orElseGet(() -> PondStock.builder().pondId(pond.getId()).species(normalized).quantity(0L).stockedAt(occurredOn).build());
 
         stock.setQuantity((stock.getQuantity() == null ? 0L : stock.getQuantity()) + quantity);
         PondStock saved = stockRepository.save(stock);
-
-        writeMovement(pond, normalized, StockMovementType.VOID,
-                quantity, null, null, occurredOn, reason,
-                userId, mortalityRecordId, null);
-
+        writeMovement(pond, normalized, StockMovementType.VOID, quantity, null, null, occurredOn, reason, userId, mortalityRecordId, null);
         batchService.createBatch(pond.getFarmId(), pond.getId(), normalized, quantity, occurredOn);
-
         return saved;
     }
 
     @Override
     @Transactional(readOnly = true)
     public Page<HarvestResponse> listHarvestsForPond(UUID farmId, UUID pondId, Pageable pageable) {
-        pondRepository.findByIdAndFarmIdLive(pondId, farmId)
-                .orElseThrow(() -> new PondNotFoundException("Pond not found with ID: " + pondId));
+        pondRepository.findByIdAndFarmIdLive(pondId, farmId).orElseThrow(() -> new PondNotFoundException("Pond not found with ID: " + pondId));
         Page<Harvest> page = harvestRepository.findByPondId(pondId, pageable);
-        Map<UUID, String> names = resolveNames(
-                page.getContent().stream().map(Harvest::getCreatedByUserId)
-                        .filter(Objects::nonNull).collect(Collectors.toSet()));
+        Map<UUID, String> names = resolveNames(page.getContent().stream().map(Harvest::getCreatedByUserId).filter(Objects::nonNull).collect(Collectors.toSet()));
         return page.map(h -> fisheryOpsMapper.toResponse(h, names.get(h.getCreatedByUserId())));
     }
 
     @Override
     @Transactional(readOnly = true)
-    public void exportHarvestsToCsv(UUID farmId, PrintWriter writer,
-                                    LocalDate from, LocalDate to) {
+    public void exportHarvestsToCsv(UUID farmId, PrintWriter writer, LocalDate from, LocalDate to) {
         writer.println("ID,Date,Pond ID,Species,Quantity,Total Weight (kg),Buyer,Override Withdrawal,Created By");
         Page<Harvest> page = harvestRepository.findByFarmId(farmId, Pageable.unpaged());
-        Map<UUID, String> names = resolveNames(
-                page.getContent().stream().map(Harvest::getCreatedByUserId)
-                        .filter(Objects::nonNull).collect(Collectors.toSet()));
+        Map<UUID, String> names = resolveNames(page.getContent().stream().map(Harvest::getCreatedByUserId).filter(Objects::nonNull).collect(Collectors.toSet()));
         for (Harvest h : page.getContent()) {
             if (from != null && h.getHarvestedAt().isBefore(from)) continue;
             if (to != null && h.getHarvestedAt().isAfter(to)) continue;
-            String by = h.getCreatedByUserId() == null
-                    ? "N/A"
-                    : names.getOrDefault(h.getCreatedByUserId(), "deleted-user");
-            writer.printf("%s,%s,%s,%s,%s,%s,%s,%s,%s%n",
-                    h.getId(),
-                    h.getHarvestedAt(),
-                    h.getPondId(),
-                    escapeCsv(h.getSpecies()),
-                    h.getQuantity(),
-                    h.getTotalWeightKg() == null ? "" : h.getTotalWeightKg(),
-                    escapeCsv(h.getBuyer()),
-                    h.isOverrideWithdrawal(),
-                    escapeCsv(by));
+            String by = h.getCreatedByUserId() == null ? "N/A" : names.getOrDefault(h.getCreatedByUserId(), "deleted-user");
+            writer.printf("%s,%s,%s,%s,%s,%s,%s,%s,%s%n", h.getId(), h.getHarvestedAt(), h.getPondId(), escapeCsv(h.getSpecies()), h.getQuantity(), h.getTotalWeightKg() == null ? "" : h.getTotalWeightKg(), escapeCsv(h.getBuyer()), h.isOverrideWithdrawal(), escapeCsv(by));
         }
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    public PondFcrResponse getFcr(UUID farmId, UUID pondId, LocalDate from, LocalDate to) {
+        loadActivePond(pondId, farmId);
+        return fcrService.compute(pondId, farmId, from, to);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Page<PondMovementResponse> getMovements(UUID farmId, UUID pondId, LocalDate from, LocalDate to, StockMovementType type, Pageable pageable) {
+        loadActivePond(pondId, farmId);
+        Page<PondStockMovement> page = movementRepository.findMovements(pondId, from, to, type, pageable);
+        Map<UUID, String> names = resolveNames(page.getContent().stream().map(PondStockMovement::getCreatedByUserId).filter(Objects::nonNull).collect(Collectors.toSet()));
+
+        return page.map(m -> PondMovementResponse.builder()
+                .id(m.getId()).pondId(m.getPondId()).species(m.getSpecies())
+                .movementType(m.getMovementType()).quantityDelta(m.getQuantityDelta())
+                .averageWeightG(m.getAverageWeightG()).totalWeightKg(m.getTotalWeightKg())
+                .occurredOn(m.getOccurredOn()).relatedPondId(m.getRelatedPondId())
+                .relatedRecordId(m.getRelatedRecordId()).reason(m.getReason())
+                .recordedByName(m.getCreatedByUserId() == null ? "N/A" : names.getOrDefault(m.getCreatedByUserId(), "deleted-user"))
+                .build());
+    }
+
     private Pond loadActivePond(UUID id, UUID farmId) {
-        Pond pond = pondRepository.findByIdAndFarmIdLive(id, farmId)
-                .orElseThrow(() -> new PondNotFoundException("Pond not found with ID: " + id));
-        if (!pond.isActive()) {
-            throw new InactivePondException(pond.getName());
-        }
+        Pond pond = pondRepository.findByIdAndFarmIdLive(id, farmId).orElseThrow(() -> new PondNotFoundException("Pond not found with ID: " + id));
+        if (!pond.isActive()) throw new InactivePondException(pond.getName());
         return pond;
     }
 
     private static void validateEventDate(PondStock stock, LocalDate eventDate, String label) {
-        if (eventDate != null && stock.getStockedAt() != null
-                && eventDate.isBefore(stock.getStockedAt())) {
-            throw new BusinessException(String.format(
-                    "%s %s cannot precede the stocking date %s for species '%s'",
-                    label, eventDate, stock.getStockedAt(), stock.getSpecies()));
+        if (eventDate != null && stock.getStockedAt() != null && eventDate.isBefore(stock.getStockedAt())) {
+            throw new BusinessException(String.format("%s %s cannot precede the stocking date %s for species '%s'", label, eventDate, stock.getStockedAt(), stock.getSpecies()));
         }
     }
 
-    private void writeMovement(Pond pond, String species, StockMovementType type,
-                               long delta, BigDecimal avgWeightG, BigDecimal totalWeightKg,
-                               LocalDate occurredOn, String reason, UUID userId,
-                               UUID relatedRecordId, UUID relatedPondId) {
+    private void writeMovement(Pond pond, String species, StockMovementType type, long delta, BigDecimal avgWeightG, BigDecimal totalWeightKg, LocalDate occurredOn, String reason, UUID userId, UUID relatedRecordId, UUID relatedPondId) {
         movementRepository.save(PondStockMovement.builder()
-                .farmId(pond.getFarmId())
-                .pondId(pond.getId())
-                .species(species)
-                .movementType(type)
-                .quantityDelta(delta)
-                .averageWeightG(avgWeightG)
-                .totalWeightKg(totalWeightKg)
-                .occurredOn(occurredOn)
-                .relatedPondId(relatedPondId)
-                .relatedRecordId(relatedRecordId)
-                .reason(reason)
-                .createdByUserId(userId)
-                .build());
+                .farmId(pond.getFarmId()).pondId(pond.getId()).species(species).movementType(type)
+                .quantityDelta(delta).averageWeightG(avgWeightG).totalWeightKg(totalWeightKg).occurredOn(occurredOn)
+                .relatedPondId(relatedPondId).relatedRecordId(relatedRecordId).reason(reason).createdByUserId(userId).build());
     }
 
     private Map<UUID, String> resolveNames(Collection<UUID> userIds) {
         if (userIds == null || userIds.isEmpty()) return Map.of();
-        Set<UUID> distinct = userIds.stream().filter(Objects::nonNull)
-                .collect(Collectors.toSet());
+        Set<UUID> distinct = userIds.stream().filter(Objects::nonNull).collect(Collectors.toSet());
         Map<UUID, String> out = new HashMap<>();
         for (UUID uid : distinct) {
-            personnelLookupPort.findByUserId(uid)
-                    .ifPresent(p -> out.put(uid, p.name()));
+            personnelLookupPort.findByUserId(uid).ifPresent(p -> out.put(uid, p.name()));
         }
         return out;
     }
 
     private static String escapeCsv(String v) {
         if (v == null) return "";
-        return v.contains(",") || v.contains("\"") || v.contains("\n")
-                ? "\"" + v.replace("\"", "\"\"") + "\""
-                : v;
+        return v.contains(",") || v.contains("\"") || v.contains("\n") ? "\"" + v.replace("\"", "\"\"") + "\"" : v;
     }
 
-    private static BigDecimal weightedAverage(BigDecimal oldWeight, long oldQty,
-                                              BigDecimal newWeight, long newQty) {
+    private static BigDecimal weightedAverage(BigDecimal oldWeight, long oldQty, BigDecimal newWeight, long newQty) {
         if (newWeight == null && oldWeight == null) return null;
         if (newWeight == null) return oldWeight;
         if (oldWeight == null || oldQty == 0L) return newWeight;
         long total = oldQty + newQty;
         if (total <= 0L) return newWeight;
-        return oldWeight.multiply(BigDecimal.valueOf(oldQty))
-                .add(newWeight.multiply(BigDecimal.valueOf(newQty)))
-                .divide(BigDecimal.valueOf(total), 2, RoundingMode.HALF_UP);
+        return oldWeight.multiply(BigDecimal.valueOf(oldQty)).add(newWeight.multiply(BigDecimal.valueOf(newQty))).divide(BigDecimal.valueOf(total), 2, RoundingMode.HALF_UP);
     }
 }
