@@ -5,13 +5,18 @@ import com.agriva.finance.model.dto.response.IncomeStagingResponse;
 import com.agriva.finance.model.entity.Income;
 import com.agriva.finance.model.entity.StagedIncome;
 import com.agriva.shared.models.ref.UserRef;
+import com.agriva.shared.port.PondLookupPort;
+import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
 import java.util.Map;
 import java.util.UUID;
 
 @Component
+@RequiredArgsConstructor
 public class IncomeMapper {
+
+    private final PondLookupPort pondLookupPort;
 
     public IncomeResponse toResponse(Income income, Map<UUID, UserRef> userById) {
         UserRef creator = income.getCreatedByUserId() == null
@@ -25,6 +30,10 @@ public class IncomeMapper {
             username = "deleted-user";
             email = income.getCreatedByUserId() + "@orphaned";
         }
+
+        String pondName = income.getPondId() != null
+                ? pondLookupPort.getPondName(income.getFarmId(), income.getPondId())
+                : null;
 
         return new IncomeResponse(
                 income.getId(),
@@ -44,7 +53,14 @@ public class IncomeMapper {
                 username,
                 email,
                 income.getCreatedAt(),
-                income.getUpdatedAt()
+                income.getUpdatedAt(),
+                income.getSourceType(),
+                income.getSourceId(),
+                income.getCustomerName(),
+                income.getUnitPrice(),
+                income.getQuantityUnit(),
+                income.getQuantityWeightKg(),
+                pondName
         );
     }
 

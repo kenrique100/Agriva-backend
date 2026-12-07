@@ -3,7 +3,6 @@ package com.agriva.finance.controller;
 import com.agriva.finance.model.dto.request.ExpenseRequest;
 import com.agriva.finance.model.dto.response.ExpenseResponse;
 import com.agriva.finance.model.dto.response.ExpenseStagingResponse;
-import com.agriva.finance.model.dto.response.ExpenseStatsResponse;
 import com.agriva.finance.model.dto.response.ExpenseSubmissionAck;
 import com.agriva.shared.models.dto.BatchStatusResponse;
 import com.agriva.shared.models.dto.BatchUploadResponse;
@@ -73,12 +72,13 @@ public class ExpenseController {
     @GetMapping
     public ResponseEntity<PageResponse<ExpenseResponse>> list(
             @AuthenticationPrincipal AuthenticatedUser u,
+            @RequestParam(required = false) UUID pondId,
+            @RequestParam(required = false) String sourceType,
             @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "10") int size, // Default size is now 10
+            @RequestParam(defaultValue = "10") int size,
             @RequestParam(defaultValue = "expenseDate,desc") String sort) {
-        return ResponseEntity.ok(PageResponse.of(expenseService.listExpenses(
-                u.farmId(),
-                // RESTRICTED TO MAX 10 RECORDS PER PAGE
+        return ResponseEntity.ok(PageResponse.of(expenseService.listExpensesFiltered(
+                u.farmId(), pondId, sourceType,
                 PageRequest.of(page, Math.min(size, 10), parseSort(sort)))));
     }
 
@@ -122,20 +122,22 @@ public class ExpenseController {
             @AuthenticationPrincipal AuthenticatedUser u,
             @RequestParam(required = false) String status,
             @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "10") int size) { // Default size 10
+            @RequestParam(defaultValue = "10") int size) {
         return ResponseEntity.ok(PageResponse.of(expenseService.listStaging(
                 u.farmId(), status,
-                PageRequest.of(page, Math.min(size, 10), // RESTRICTED TO MAX 10
+                PageRequest.of(page, Math.min(size, 10),
                         Sort.by(Sort.Direction.DESC, "submittedAt")))));
     }
 
     @GetMapping("/cursor")
     public ResponseEntity<CursorPageResponse<ExpenseResponse>> listByCursor(
             @AuthenticationPrincipal AuthenticatedUser u,
+            @RequestParam(required = false) UUID pondId,
+            @RequestParam(required = false) String sourceType,
             @RequestParam(required = false) String cursor,
             @RequestParam(defaultValue = "10") int size) {
         return ResponseEntity.ok(
-                expenseService.listExpensesByCursor(u.farmId(), cursor, size));
+                expenseService.listExpensesByCursorFiltered(u.farmId(), pondId, sourceType, cursor, size));
     }
 
     @GetMapping("/export")
@@ -158,10 +160,5 @@ public class ExpenseController {
         Sort.Direction dir = (parts.length > 1 && parts[1].equalsIgnoreCase("asc"))
                 ? Sort.Direction.ASC : Sort.Direction.DESC;
         return Sort.by(dir, parts[0]);
-    }
-
-    @GetMapping("/stats")
-    public ResponseEntity<ExpenseStatsResponse> getStats(@AuthenticationPrincipal AuthenticatedUser u) {
-        return ResponseEntity.ok(expenseService.getStats(u.farmId()));
     }
 }

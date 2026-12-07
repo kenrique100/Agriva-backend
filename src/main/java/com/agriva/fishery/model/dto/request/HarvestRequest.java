@@ -1,15 +1,15 @@
 package com.agriva.fishery.model.dto.request;
 
+import com.agriva.shared.models.enums.Currency;
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
 import lombok.Data;
-
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.UUID;
 
 @Data
 public class HarvestRequest {
-
     @NotBlank(message = "Species is required")
     @Size(max = 50)
     private String species;
@@ -22,7 +22,6 @@ public class HarvestRequest {
     private BigDecimal totalWeightKg;
 
     @NotNull(message = "Harvest date is required")
-    @PastOrPresent(message = "Harvest date cannot be in the future")
     private LocalDate harvestedAt;
 
     @Size(max = 100)
@@ -33,9 +32,30 @@ public class HarvestRequest {
 
     private UUID linkedIncomeId;
 
-    /** Stage C will enforce the withdrawal guard; harmless today. */
     private boolean overrideWithdrawal = false;
 
     @Size(max = 500)
     private String overrideReason;
+
+    @Valid
+    private HarvestSaleRequest sale;
+
+    @Data
+    public static class HarvestSaleRequest {
+        private boolean book = false;
+
+        @Size(max = 120)
+        private String customerName;
+
+        @DecimalMin(value = "0.01")
+        private BigDecimal unitPrice;
+
+        private Currency currency = Currency.XAF;
+
+        @DecimalMin(value = "0.00")
+        private BigDecimal amountReceived;
+
+        @DecimalMin(value = "0.00")
+        private BigDecimal expectedAmount;
+    }
 }

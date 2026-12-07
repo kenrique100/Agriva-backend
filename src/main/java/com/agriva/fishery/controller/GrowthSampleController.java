@@ -31,7 +31,7 @@ public class GrowthSampleController {
     private final GrowthSampleService growthSampleService;
 
     @PostMapping
-    @PreAuthorize("hasAnyRole('MASTER','ADMIN')")
+    @PreAuthorize("@fisheryAuthorization.canRecordGrowthSample(authentication.principal)")
     public ResponseEntity<GrowthSampleResponse> record(
             @AuthenticationPrincipal AuthenticatedUser u,
             @PathVariable UUID pondId,

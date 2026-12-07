@@ -63,6 +63,24 @@ public class Income extends AuditableEntity {
     @Column(nullable = false, length = 50)
     private IncomeCategory category;
 
+    @Column(name = "source_type", length = 40)
+    private String sourceType;
+
+    @Column(name = "source_id")
+    private UUID sourceId;
+
+    @Column(name = "customer_name", length = 120)
+    private String customerName;
+
+    @Column(name = "unit_price", precision = 19, scale = 4)
+    private BigDecimal unitPrice;
+
+    @Column(name = "quantity_unit", length = 30)
+    private String quantityUnit;
+
+    @Column(name = "quantity_weight_kg", precision = 19, scale = 4)
+    private BigDecimal quantityWeightKg;
+
     @Version
     @Column(nullable = false)
     private Long version;

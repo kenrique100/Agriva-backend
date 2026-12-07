@@ -2,7 +2,9 @@ package com.agriva.fishery.controller;
 
 import com.agriva.fishery.config.ConditionalOnFishery;
 import com.agriva.fishery.mapper.FisheryOpsMapper;
+import com.agriva.fishery.model.dto.request.HarvestPaymentRequest;
 import com.agriva.fishery.model.dto.request.HarvestRequest;
+import com.agriva.fishery.model.dto.request.HarvestVoidRequest;
 import com.agriva.fishery.model.dto.response.HarvestResponse;
 import com.agriva.fishery.service.PondStockService;
 import com.agriva.shared.models.dto.PageResponse;
@@ -53,5 +55,27 @@ public class HarvestController {
                 PageRequest.of(page, size,
                         Sort.by(Sort.Direction.DESC, "harvestedAt")
                                 .and(Sort.by(Sort.Direction.DESC, "createdAt"))))));
+    }
+
+    @PostMapping("/{harvestId}/payments")
+    @PreAuthorize("hasAnyRole('MASTER','ADMIN')")
+    public ResponseEntity<HarvestResponse> addPayment(
+            @AuthenticationPrincipal AuthenticatedUser u,
+            @PathVariable UUID pondId,
+            @PathVariable UUID harvestId,
+            @Valid @RequestBody HarvestPaymentRequest request) {
+        var saved = pondStockService.addPayment(pondId, harvestId, request, u.farmId(), u.userId());
+        return ResponseEntity.ok(mapper.toResponse(saved));
+    }
+
+    @PostMapping("/{harvestId}/void")
+    @PreAuthorize("hasAnyRole('MASTER','ADMIN')")
+    public ResponseEntity<Void> voidHarvest(
+            @AuthenticationPrincipal AuthenticatedUser u,
+            @PathVariable UUID pondId,
+            @PathVariable UUID harvestId,
+            @Valid @RequestBody HarvestVoidRequest request) {
+        pondStockService.voidHarvest(pondId, harvestId, request, u.farmId(), u.userId());
+        return ResponseEntity.noContent().build();
     }
 }

@@ -148,4 +148,29 @@ public interface IncomeRepository extends JpaRepository<Income, UUID> {
             "WHERE i.farmId = :farmId AND i.deletedAt IS NULL")
     int softDeleteByFarmId(@Param("farmId") UUID farmId,
                            @Param("now") LocalDateTime now);
+
+    @Query("SELECT i FROM Income i WHERE i.farmId = :farmId AND i.deletedAt IS NULL " +
+            "AND (:pondId IS NULL OR i.pondId = :pondId) " +
+            "AND (:sourceType IS NULL OR i.sourceType = :sourceType)")
+    Page<Income> findFilteredLive(@Param("farmId") UUID farmId,
+                                  @Param("pondId") UUID pondId,
+                                  @Param("sourceType") String sourceType,
+                                  Pageable pageable);
+
+    @Query("SELECT i FROM Income i WHERE i.farmId = :farmId AND i.deletedAt IS NULL " +
+            "AND (:pondId IS NULL OR i.pondId = :pondId) " +
+            "AND (:sourceType IS NULL OR i.sourceType = :sourceType) " +
+            "AND (i.incomeDate < :cursorDate OR (i.incomeDate = :cursorDate AND i.id < :cursorId)) " +
+            "ORDER BY i.incomeDate DESC, i.id DESC")
+    List<Income> findFilteredCursor(@Param("farmId") UUID farmId,
+                                    @Param("pondId") UUID pondId,
+                                    @Param("sourceType") String sourceType,
+                                    @Param("cursorDate") LocalDate cursorDate,
+                                    @Param("cursorId") UUID cursorId,
+                                    Pageable limit);
+
+    Optional<Income> findByFarmIdAndSourceTypeAndSourceIdAndDeletedAtIsNull(UUID farmId, String sourceType, UUID sourceId);
+
+    Optional<Income> findBySourceId(UUID sourceId);
+    Optional<Income> findBySourceTypeAndSourceId(String sourceType, UUID sourceId);
 }

@@ -36,10 +36,10 @@ public interface TreatmentRepository extends JpaRepository<Treatment, UUID> {
     List<Treatment> findActiveWithdrawalCandidatesByPondIds(
             @Param("pondIds") List<UUID> pondIds);
 
-    @Query("SELECT t FROM Treatment t WHERE t.pondId = :pondId " +
-            "AND t.voidedAt IS NULL " +
+    @Query("SELECT t FROM Treatment t WHERE t.pondId = :pondId AND t.voidedAt IS NULL " +
             "AND t.withdrawalDays IS NOT NULL AND t.withdrawalDays > 0 " +
-            "AND (t.species IS NULL OR LOWER(t.species) = LOWER(:species))")
+            "AND LOWER(t.species) = LOWER(:species) " +
+            "ORDER BY t.administeredAt DESC")
     List<Treatment> findActiveWithdrawalCandidatesForSpecies(
             @Param("pondId") UUID pondId,
             @Param("species") String species);

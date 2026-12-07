@@ -55,8 +55,8 @@ public class FeedBulkController {
     public ResponseEntity<FeedBulkUploadResponse> bulkProductions(
             @AuthenticationPrincipal AuthenticatedUser u,
             @RequestPart("file") MultipartFile file) {
-        return ResponseEntity.accepted().body(bulkService.bulkUploadProductions(
-                file, u.farmId(), u.userId(), u.email()));
+        return ResponseEntity.accepted().body(bulkService.bulkUploadProductions
+                (file, u.farmId(), u.userId(), u.email()));
     }
 
     @PostMapping(value = "/bulk/feedings", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
@@ -119,8 +119,7 @@ public class FeedBulkController {
             @RequestParam(required = false) String status,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size) {
-        return ResponseEntity.ok(PageResponse.of(bulkService.listStagedFormulations(
-                u.farmId(), status, pageable(page, size))));
+        return ResponseEntity.ok(PageResponse.of(bulkService.listStagedFormulations(u.farmId(), status, pageable(page, size))));
     }
 
     @GetMapping("/staging/productions")
@@ -130,8 +129,7 @@ public class FeedBulkController {
             @RequestParam(required = false) String status,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size) {
-        return ResponseEntity.ok(PageResponse.of(bulkService.listStagedProductions(
-                u.farmId(), status, pageable(page, size))));
+        return ResponseEntity.ok(PageResponse.of(bulkService.listStagedProductions(u.farmId(), status, pageable(page, size))));
     }
 
     @GetMapping("/staging/feedings")
@@ -141,36 +139,38 @@ public class FeedBulkController {
             @RequestParam(required = false) String status,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size) {
-        return ResponseEntity.ok(PageResponse.of(bulkService.listStagedFeedings(
-                u.farmId(), status, pageable(page, size))));
+        return ResponseEntity.ok(PageResponse.of(bulkService.listStagedFeedings(u.farmId(), status, pageable(page, size))));
     }
 
     @GetMapping("/staging/ingredients/stats")
     @PreAuthorize("hasAnyRole('MASTER','ADMIN')")
-    public ResponseEntity<Map<String, Long>> ingredientsStats(@AuthenticationPrincipal AuthenticatedUser u) {
+    public ResponseEntity<Map<String, Long>> ingredientsStats(
+            @AuthenticationPrincipal AuthenticatedUser u) {
         return ResponseEntity.ok(bulkService.ingredientsStats(u.farmId()));
     }
 
     @GetMapping("/staging/formulations/stats")
     @PreAuthorize("hasAnyRole('MASTER','ADMIN')")
-    public ResponseEntity<Map<String, Long>> formulationsStats(@AuthenticationPrincipal AuthenticatedUser u) {
+    public ResponseEntity<Map<String, Long>> formulationsStats(
+            @AuthenticationPrincipal AuthenticatedUser u) {
         return ResponseEntity.ok(bulkService.formulationsStats(u.farmId()));
     }
 
     @GetMapping("/staging/productions/stats")
     @PreAuthorize("hasAnyRole('MASTER','ADMIN')")
-    public ResponseEntity<Map<String, Long>> productionsStats(@AuthenticationPrincipal AuthenticatedUser u) {
+    public ResponseEntity<Map<String, Long>> productionsStats(
+            @AuthenticationPrincipal AuthenticatedUser u) {
         return ResponseEntity.ok(bulkService.productionsStats(u.farmId()));
     }
 
     @GetMapping("/staging/feedings/stats")
     @PreAuthorize("hasAnyRole('MASTER','ADMIN')")
-    public ResponseEntity<Map<String, Long>> feedingsStats(@AuthenticationPrincipal AuthenticatedUser u) {
+    public ResponseEntity<Map<String, Long>> feedingsStats(
+            @AuthenticationPrincipal AuthenticatedUser u) {
         return ResponseEntity.ok(bulkService.feedingsStats(u.farmId()));
     }
 
     private static PageRequest pageable(int page, int size) {
-        return PageRequest.of(page, Math.min(size, 100),
-                Sort.by(Sort.Direction.DESC, "submittedAt"));
+        return PageRequest.of(page, Math.min(size, 100), Sort.by(Sort.Direction.DESC, "submittedAt"));
     }
 }

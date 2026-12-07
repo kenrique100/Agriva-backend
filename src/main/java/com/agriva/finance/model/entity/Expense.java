@@ -69,6 +69,15 @@ public class Expense extends AuditableEntity {
     @Column(nullable = false, length = 50)
     private ExpenseCategory category;
 
+    @Column(name = "source_type", length = 40)
+    private String sourceType;
+
+    @Column(name = "source_id")
+    private UUID sourceId;
+
+    @Column(length = 120)
+    private String supplier;
+
     @Version
     @Column(nullable = false)
     private Long version;

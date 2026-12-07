@@ -5,13 +5,18 @@ import com.agriva.finance.model.dto.response.ExpenseStagingResponse;
 import com.agriva.finance.model.entity.Expense;
 import com.agriva.finance.model.entity.StagedExpense;
 import com.agriva.shared.models.ref.UserRef;
+import com.agriva.shared.port.PondLookupPort;
+import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
 import java.util.Map;
 import java.util.UUID;
 
 @Component
+@RequiredArgsConstructor
 public class ExpenseMapper {
+
+    private final PondLookupPort pondLookupPort;
 
     public ExpenseResponse toResponse(Expense expense, Map<UUID, UserRef> userById) {
         UserRef creator = expense.getCreatedByUserId() == null
@@ -25,6 +30,10 @@ public class ExpenseMapper {
             username = "deleted-user";
             email = expense.getCreatedByUserId() + "@orphaned";
         }
+
+        String pondName = expense.getPondId() != null
+                ? pondLookupPort.getPondName(expense.getFarmId(), expense.getPondId())
+                : null;
 
         return new ExpenseResponse(
                 expense.getId(),
@@ -45,7 +54,11 @@ public class ExpenseMapper {
                 email,
                 expense.getCreatedAt(),
                 expense.getUpdatedAt(),
-                expense.getInvestmentId()
+                expense.getInvestmentId(),
+                expense.getSourceType(),
+                expense.getSourceId(),
+                expense.getSupplier(),
+                pondName
         );
     }
 

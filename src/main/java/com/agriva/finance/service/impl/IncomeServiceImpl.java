@@ -75,9 +75,7 @@ public class IncomeServiceImpl implements IncomeService {
     @Override
     @Transactional
     public IncomeResponse createDirect(IncomeRequest request, UUID farmId, UUID userId) {
-        BigDecimal expected = request.getExpectedAmount() != null
-                ? request.getExpectedAmount()
-                : request.getAmountReceived();
+        BigDecimal expected = request.getExpectedAmount() != null ? request.getExpectedAmount() : request.getAmountReceived();
 
         Income income = Income.builder()
                 .farmId(farmId)
@@ -92,12 +90,30 @@ public class IncomeServiceImpl implements IncomeService {
                 .category(request.getCategory())
                 .incomeDate(request.getIncomeDate())
                 .createdByUserId(userId)
+                .sourceType(request.getSourceType())
+                .sourceId(request.getSourceId())
+                .customerName(request.getCustomerName())
+                .unitPrice(request.getUnitPrice())
+                .quantityUnit(request.getQuantityUnit())
+                .quantityWeightKg(request.getQuantityWeightKg())
                 .build();
 
         income.calculateDueBalance();
         Income saved = incomeRepo.save(income);
         log.info("Income {} created directly for farm {}", saved.getId(), farmId);
         return mapper.toResponse(saved, lookupUsers(List.of(saved)));
+    }
+
+    @Override
+    @Transactional
+    public IncomeResponse createLinked(IncomeRequest request, UUID farmId, UUID userId) {
+        if (request.getSourceType() != null && request.getSourceId() != null) {
+            var existing = incomeRepo.findByFarmIdAndSourceTypeAndSourceIdAndDeletedAtIsNull(farmId, request.getSourceType(), request.getSourceId());
+            if (existing.isPresent()) {
+                return mapper.toResponse(existing.get(), lookupUsers(List.of(existing.get())));
+            }
+        }
+        return createDirect(request, farmId, userId);
     }
 
     @Override
@@ -121,8 +137,7 @@ public class IncomeServiceImpl implements IncomeService {
         for (BatchParsedRow<IncomeRequest> row : rows) {
             if (row.isError()) {
                 response.setFailed(response.getFailed() + 1);
-                response.getResults().add(new BatchUploadResponse.RowResult(
-                        row.rowNumber(), null, "FAILED", row.error()));
+                response.getResults().add(new BatchUploadResponse.RowResult(row.rowNumber(), null, "FAILED", row.error()));
                 continue;
             }
 
@@ -133,21 +148,18 @@ public class IncomeServiceImpl implements IncomeService {
                     batchId, row.rowNumber()));
 
             response.setQueued(response.getQueued() + 1);
-            response.getResults().add(new BatchUploadResponse.RowResult(
-                    row.rowNumber(), submissionId, "QUEUED", null));
+            response.getResults().add(new BatchUploadResponse.RowResult(row.rowNumber(), submissionId, "QUEUED", null));
         }
 
         log.info("Bulk income upload {} for farm {}: total={}, queued={}, failed={}",
-                batchId, farmId, response.getTotalRows(),
-                response.getQueued(), response.getFailed());
+                batchId, farmId, response.getTotalRows(), response.getQueued(), response.getFailed());
         return response;
     }
 
     @Override
     @Transactional(readOnly = true)
     public BatchStatusResponse bulkStatus(UUID batchId, UUID farmId) {
-        List<StagedIncome> staged =
-                stagedRepo.findByFarmIdAndBatchIdOrderByRowNumberAsc(farmId, batchId);
+        List<StagedIncome> staged = stagedRepo.findByFarmIdAndBatchIdOrderByRowNumberAsc(farmId, batchId);
 
         if (staged.isEmpty()) {
             throw new ResourceNotFoundException("Batch not found: " + batchId);
@@ -162,8 +174,7 @@ public class IncomeServiceImpl implements IncomeService {
                 case MOVED  -> moved++;
                 case FAILED -> {
                     failed++;
-                    failedRows.add(new BatchStatusResponse.FailedRow(
-                            s.getRowNumber(), s.getId(), s.getValidationErrors()));
+                    failedRows.add(new BatchStatusResponse.FailedRow(s.getRowNumber(), s.getId(), s.getValidationErrors()));
                 }
             }
         }
@@ -182,6 +193,14 @@ public class IncomeServiceImpl implements IncomeService {
     @Transactional(readOnly = true)
     public Page<IncomeResponse> listIncome(UUID farmId, Pageable pageable) {
         Page<Income> page = incomeRepo.findByFarmIdLive(farmId, pageable);
+        Map<UUID, UserRef> userById = lookupUsers(page.getContent());
+        return page.map(i -> mapper.toResponse(i, userById));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Page<IncomeResponse> listIncomeFiltered(UUID farmId, UUID pondId, String sourceType, Pageable pageable) {
+        Page<Income> page = incomeRepo.findFilteredLive(farmId, pondId, sourceType, pageable);
         Map<UUID, UserRef> userById = lookupUsers(page.getContent());
         return page.map(i -> mapper.toResponse(i, userById));
     }
@@ -208,9 +227,7 @@ public class IncomeServiceImpl implements IncomeService {
             throw new DuplicateIncomeException("Another income with the same amount, date and reason already exists");
         }
 
-        BigDecimal expected = request.getExpectedAmount() != null
-                ? request.getExpectedAmount()
-                : request.getAmountReceived();
+        BigDecimal expected = request.getExpectedAmount() != null ? request.getExpectedAmount() : request.getAmountReceived();
 
         income.setReason(request.getReason());
         income.setQuantity(request.getQuantity());
@@ -222,6 +239,13 @@ public class IncomeServiceImpl implements IncomeService {
         income.setIncomeDate(request.getIncomeDate());
         income.setTransactionId(request.getTransactionId());
         income.setPondId(request.getPondId());
+        income.setSourceType(request.getSourceType());
+        income.setSourceId(request.getSourceId());
+        income.setCustomerName(request.getCustomerName());
+        income.setUnitPrice(request.getUnitPrice());
+        income.setQuantityUnit(request.getQuantityUnit());
+        income.setQuantityWeightKg(request.getQuantityWeightKg());
+
         income.calculateDueBalance();
 
         Income saved = incomeRepo.save(income);
@@ -244,8 +268,7 @@ public class IncomeServiceImpl implements IncomeService {
     public Page<IncomeStagingResponse> listStaging(UUID farmId, String status, Pageable pageable) {
         Page<StagedIncome> page;
         if (status != null && !status.isBlank()) {
-            page = stagedRepo.findByFarmIdAndStatus(farmId,
-                    StagedStatus.valueOf(status.toUpperCase()), pageable);
+            page = stagedRepo.findByFarmIdAndStatus(farmId, StagedStatus.valueOf(status.toUpperCase()), pageable);
         } else {
             page = stagedRepo.findByFarmId(farmId, pageable);
         }
@@ -287,19 +310,12 @@ public class IncomeServiceImpl implements IncomeService {
     }
 
     private Map<UUID, UserRef> lookupUsers(List<Income> incomes) {
-        Set<UUID> userIds = incomes.stream()
-                .map(Income::getCreatedByUserId)
-                .filter(Objects::nonNull)
-                .collect(Collectors.toSet());
+        Set<UUID> userIds = incomes.stream().map(Income::getCreatedByUserId).filter(Objects::nonNull).collect(Collectors.toSet());
         if (userIds.isEmpty()) return Map.of();
-        return authRepository.findAllById(userIds).stream()
-                .collect(Collectors.toMap(
-                        User::getId,
-                        u -> new UserRef(
-                                u.getId(), u.getEmail(), u.getUsername(),
-                                u.getRole(), u.getFarmId(),
-                                u.getCreatedAt(), u.getUpdatedAt()),
-                        (a, b) -> a));
+        return authRepository.findAllById(userIds).stream().collect(Collectors.toMap(
+                User::getId,
+                u -> new UserRef(u.getId(), u.getEmail(), u.getUsername(), u.getRole(), u.getFarmId(), u.getCreatedAt(), u.getUpdatedAt()),
+                (a, b) -> a));
     }
 
     @Override
@@ -322,14 +338,36 @@ public class IncomeServiceImpl implements IncomeService {
         List<Income> page = hasNext ? rows.subList(0, cappedSize) : rows;
 
         Map<UUID, UserRef> userById = lookupUsers(page);
-        List<IncomeResponse> dtos = page.stream()
-                .map(i -> mapper.toResponse(i, userById))
-                .toList();
+        List<IncomeResponse> dtos = page.stream().map(i -> mapper.toResponse(i, userById)).toList();
 
-        String nextCursor = hasNext
-                ? CursorCodec.encode(page.get(page.size() - 1).getIncomeDate(),
-                page.get(page.size() - 1).getId())
-                : null;
+        String nextCursor = hasNext ? CursorCodec.encode(page.get(page.size() - 1).getIncomeDate(), page.get(page.size() - 1).getId()) : null;
+
+        return new CursorPageResponse<>(dtos, nextCursor, hasNext, dtos.size());
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public CursorPageResponse<IncomeResponse> listIncomeByCursorFiltered(UUID farmId, UUID pondId, String sourceType, String cursor, int size) {
+        int cappedSize = Math.clamp(size, 1, 10);
+        Pageable limit = PageRequest.of(0, cappedSize + 1);
+
+        java.time.LocalDate cursorDate = null;
+        java.util.UUID cursorId = null;
+        if (cursor != null && !cursor.isBlank()) {
+            CursorCodec.Decoded d = CursorCodec.decodeDate(cursor);
+            cursorDate = (java.time.LocalDate) d.sortValue();
+            cursorId = d.id();
+        }
+
+        List<Income> rows = incomeRepo.findFilteredCursor(farmId, pondId, sourceType, cursorDate, cursorId, limit);
+
+        boolean hasNext = rows.size() > cappedSize;
+        List<Income> page = hasNext ? rows.subList(0, cappedSize) : rows;
+
+        Map<UUID, UserRef> userById = lookupUsers(page);
+        List<IncomeResponse> dtos = page.stream().map(i -> mapper.toResponse(i, userById)).toList();
+
+        String nextCursor = hasNext ? CursorCodec.encode(page.get(page.size() - 1).getIncomeDate(), page.get(page.size() - 1).getId()) : null;
 
         return new CursorPageResponse<>(dtos, nextCursor, hasNext, dtos.size());
     }
@@ -340,7 +378,6 @@ public class IncomeServiceImpl implements IncomeService {
         List<Income> incomes = incomeRepo.findByFarmIdLive(farmId, Pageable.unpaged()).getContent();
         Map<UUID, UserRef> userById = lookupUsers(incomes);
 
-        // ── pond_id added before Receipt URL ──
         writer.println("ID,Date,Reason,Category,Amount Received,Expected Amount,Due Balance,Currency,Qty Received,Pond ID,Created By,Receipt URL");
 
         for (Income i : incomes) {

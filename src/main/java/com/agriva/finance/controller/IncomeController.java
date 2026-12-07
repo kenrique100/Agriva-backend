@@ -73,21 +73,25 @@ public class IncomeController {
     @GetMapping
     public ResponseEntity<PageResponse<IncomeResponse>> list(
             @AuthenticationPrincipal AuthenticatedUser u,
+            @RequestParam(required = false) UUID pondId,
+            @RequestParam(required = false) String sourceType,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size,
             @RequestParam(defaultValue = "incomeDate,desc") String sort) {
-        return ResponseEntity.ok(PageResponse.of(incomeService.listIncome(
-                u.farmId(),
+        return ResponseEntity.ok(PageResponse.of(incomeService.listIncomeFiltered(
+                u.farmId(), pondId, sourceType,
                 PageRequest.of(page, Math.min(size, 10), parseSort(sort)))));
     }
 
     @GetMapping("/cursor")
     public ResponseEntity<CursorPageResponse<IncomeResponse>> listByCursor(
             @AuthenticationPrincipal AuthenticatedUser u,
+            @RequestParam(required = false) UUID pondId,
+            @RequestParam(required = false) String sourceType,
             @RequestParam(required = false) String cursor,
             @RequestParam(defaultValue = "10") int size) {
         return ResponseEntity.ok(
-                incomeService.listIncomeByCursor(u.farmId(), cursor, size));
+                incomeService.listIncomeByCursorFiltered(u.farmId(), pondId, sourceType, cursor, size));
     }
 
     @GetMapping("/{id}")

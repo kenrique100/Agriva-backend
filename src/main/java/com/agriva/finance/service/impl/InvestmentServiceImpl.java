@@ -1,5 +1,6 @@
 package com.agriva.finance.service.impl;
 
+import com.agriva.finance.events.InvestmentActivatedEvent;
 import com.agriva.shared.exception.InvestmentNotFoundException;
 import com.agriva.finance.mapper.InvestmentMapper;
 import com.agriva.finance.model.dto.request.InvestmentRequest;
@@ -13,6 +14,7 @@ import com.agriva.finance.service.InvestmentService;
 import com.agriva.shared.models.ref.UserRef;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
@@ -36,6 +38,7 @@ public class InvestmentServiceImpl implements InvestmentService {
     private final InvestmentRepository investmentRepo;
     private final AuthRepository authRepository;
     private final InvestmentMapper mapper;
+    private final ApplicationEventPublisher eventPublisher;
 
     @Override
     @Transactional
@@ -106,14 +109,12 @@ public class InvestmentServiceImpl implements InvestmentService {
         BigDecimal spent = investmentRepo.sumExpensesByInvestmentIdOrZero(id);
         if (request.getAmount().compareTo(spent) < 0) {
             throw new IllegalArgumentException(
-                    "Cannot reduce investment below already-spent amount of "
-                            + spent.toPlainString());
+                    "Cannot reduce investment below already-spent amount of " + spent.toPlainString());
         }
 
         investment.setAmount(request.getAmount());
         investment.setTransactionId(request.getTransactionId());
-        investment.setCurrency(request.getCurrency() == null
-                ? Currency.USD : request.getCurrency());
+        investment.setCurrency(request.getCurrency() == null ? Currency.USD : request.getCurrency());
         investment.setInvestorName(request.getInvestorName());
         investment.setType(request.getType());
         investment.setDescription(request.getDescription());
@@ -137,8 +138,7 @@ public class InvestmentServiceImpl implements InvestmentService {
         BigDecimal spent = investmentRepo.sumExpensesByInvestmentIdOrZero(id);
         if (spent.compareTo(BigDecimal.ZERO) > 0) {
             throw new IllegalArgumentException(
-                    "Cannot delete investment with linked expenses. Spent: "
-                            + spent.toPlainString());
+                    "Cannot delete investment with linked expenses. Spent: " + spent.toPlainString());
         }
 
         investment.setDeletedAt(LocalDateTime.now());
@@ -181,6 +181,9 @@ public class InvestmentServiceImpl implements InvestmentService {
         target.setActive(true);
         target.setActivatedAt(LocalDateTime.now());
         Investment saved = investmentRepo.saveAndFlush(target);
+
+        eventPublisher.publishEvent(new InvestmentActivatedEvent(saved.getFarmId(), saved.getId()));
+
         log.info("Investment {} is now active for farm {}", saved.getId(), saved.getFarmId());
         return saved;
     }
