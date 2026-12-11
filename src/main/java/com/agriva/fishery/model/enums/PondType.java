@@ -1,5 +1,8 @@
 package com.agriva.fishery.model.enums;
 
+import lombok.Getter;
+
+@Getter
 public enum PondType {
 
     EARTHEN(
@@ -100,23 +103,4 @@ public enum PondType {
         this.description = description;
     }
 
-    public String getDisplayName() {
-        return displayName;
-    }
-
-    public GrowthManagement getGrowthManagement() {
-        return growthManagement;
-    }
-
-    public InvestmentBand getInvestmentBand() {
-        return investmentBand;
-    }
-
-    public ManagementComplexity getManagementComplexity() {
-        return managementComplexity;
-    }
-
-    public String getDescription() {
-        return description;
-    }
 }

@@ -1,7 +1,6 @@
 package com.agriva.task.scheduler;
 
 import com.agriva.personnel.repository.PersonnelRepository;
-import com.agriva.shared.utils.ValidationRules;
 import com.agriva.task.model.dto.requests.TaskCreateRequest;
 import com.agriva.task.model.entity.StagedTask;
 import com.agriva.task.model.entity.Task;
@@ -30,6 +29,7 @@ import java.util.UUID;
 public class StagedTaskValidator {
 
     private static final int ERROR_FIELD_LIMIT = 1990;
+    private static final String ONE_OPEN_INDEX = "ux_tasks_one_open_per_personnel";
 
     private final StagedTaskRepository stagedRepo;
     private final TaskRepository taskRepo;
@@ -74,19 +74,12 @@ public class StagedTaskValidator {
             TaskCreateRequest request = objectMapper.readValue(
                     staged.getPayloadJson(), TaskCreateRequest.class);
 
-            String error = ValidationRules.taskAssignableError(
-                    personnelRepo,
-                    (personnelId, excludeId, name) ->
-                            assignmentRules.findOpenTask(personnelId, excludeId).ifPresent(open -> {
-                                throw new IllegalStateException(
-                                        name + " already has an open task ('"
-                                                + open.getTitle() + "'). "
-                                                + "Finish or cancel it first.");
-                            }),
-                    request.getPersonnelId(), staged.getFarmId(), null,
-                    request.getTitle(), request.getDescription(),
-                    request.getDeadline(), request.getExpectedHours());
-            if (error != null) { onFailure(staged, List.of(error)); return; }
+            String error = assignmentRules.validateAssignableOrError(
+                    request.getPersonnelId(), staged.getFarmId(), null);
+            if (error != null) {
+                onFailure(staged, List.of(error));
+                return;
+            }
 
             Task t = Task.builder()
                     .farmId(staged.getFarmId())
@@ -154,7 +147,8 @@ public class StagedTaskValidator {
     }
 
     private static boolean isOneOpenTaskViolation(DataIntegrityViolationException e) {
-        String msg = e.getMostSpecificCause().getMessage();
-        return msg != null && msg.contains("ux_tasks_one_open_per_personnel");
+        Throwable cause = e.getMostSpecificCause();
+        String msg = cause != null ? cause.getMessage() : null;
+        return msg != null && msg.contains(ONE_OPEN_INDEX);
     }
 }

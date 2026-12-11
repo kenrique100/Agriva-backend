@@ -9,11 +9,6 @@ import org.springframework.stereotype.Component;
 
 import java.time.Duration;
 
-/**
- * The idempotency-marker cleanup that used to live here has moved into
- * RetentionCleanupScheduler.daily() so all housekeeping runs under one
- * distributed lock.
- */
 @Component
 @RequiredArgsConstructor
 @Slf4j

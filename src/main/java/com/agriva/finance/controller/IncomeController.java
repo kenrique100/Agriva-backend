@@ -5,13 +5,14 @@ import com.agriva.finance.model.dto.response.IncomeResponse;
 import com.agriva.finance.model.dto.response.IncomeStagingResponse;
 import com.agriva.finance.model.dto.response.IncomeStatsResponse;
 import com.agriva.finance.model.dto.response.IncomeSubmissionAck;
+import com.agriva.finance.service.IncomeService;
+import com.agriva.finance.utils.FinancePaginationValidator;
+import com.agriva.file.service.FileStorageService;
 import com.agriva.shared.models.dto.BatchStatusResponse;
 import com.agriva.shared.models.dto.BatchUploadResponse;
 import com.agriva.shared.models.dto.CursorPageResponse;
 import com.agriva.shared.models.dto.PageResponse;
 import com.agriva.shared.security.AuthenticatedUser;
-import com.agriva.file.service.FileStorageService;
-import com.agriva.finance.service.IncomeService;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -40,6 +41,7 @@ public class IncomeController {
 
     private final IncomeService incomeService;
     private final FileStorageService fileStorageService;
+    private final FinancePaginationValidator paginationValidator;
 
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @ResponseStatus(HttpStatus.ACCEPTED)
@@ -78,9 +80,12 @@ public class IncomeController {
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size,
             @RequestParam(defaultValue = "incomeDate,desc") String sort) {
+        String[] parts = sort.split(",");
+        Sort.Direction dir = (parts.length > 1 && parts[1].equalsIgnoreCase("asc"))
+                ? Sort.Direction.ASC : Sort.Direction.DESC;
+        PageRequest pr = paginationValidator.validate(page, size, Sort.by(dir, parts[0]), SORTABLE, parts[0]);
         return ResponseEntity.ok(PageResponse.of(incomeService.listIncomeFiltered(
-                u.farmId(), pondId, sourceType,
-                PageRequest.of(page, Math.min(size, 10), parseSort(sort)))));
+                u.farmId(), pondId, sourceType, pr)));
     }
 
     @GetMapping("/cursor")
@@ -90,8 +95,8 @@ public class IncomeController {
             @RequestParam(required = false) String sourceType,
             @RequestParam(required = false) String cursor,
             @RequestParam(defaultValue = "10") int size) {
-        return ResponseEntity.ok(
-                incomeService.listIncomeByCursorFiltered(u.farmId(), pondId, sourceType, cursor, size));
+        return ResponseEntity.ok(incomeService.listIncomeByCursorFiltered(
+                u.farmId(), pondId, sourceType, cursor, size));
     }
 
     @GetMapping("/{id}")
@@ -136,10 +141,9 @@ public class IncomeController {
             @RequestParam(required = false) String status,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size) {
-        return ResponseEntity.ok(PageResponse.of(incomeService.listStaging(
-                u.farmId(), status,
-                PageRequest.of(page, Math.min(size, 10),
-                        Sort.by(Sort.Direction.DESC, "submittedAt")))));
+        PageRequest pr = paginationValidator.validate(
+                page, size, Sort.by(Sort.Direction.DESC, "submittedAt"), SORTABLE, "submittedAt");
+        return ResponseEntity.ok(PageResponse.of(incomeService.listStaging(u.farmId(), status, pr)));
     }
 
     @GetMapping("/stats")
@@ -153,19 +157,8 @@ public class IncomeController {
             HttpServletResponse response) throws IOException {
         response.setContentType("text/csv");
         response.setHeader("Content-Disposition", "attachment; filename=\"incomes.csv\"");
-
         try (PrintWriter writer = response.getWriter()) {
             incomeService.exportToCsv(u.farmId(), writer);
         }
-    }
-
-    private Sort parseSort(String sort) {
-        String[] parts = sort.split(",");
-        if (!SORTABLE.contains(parts[0])) {
-            throw new IllegalArgumentException("Invalid sort field: " + parts[0]);
-        }
-        Sort.Direction dir = (parts.length > 1 && parts[1].equalsIgnoreCase("asc"))
-                ? Sort.Direction.ASC : Sort.Direction.DESC;
-        return Sort.by(dir, parts[0]);
     }
 }

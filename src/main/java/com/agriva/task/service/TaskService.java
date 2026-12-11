@@ -20,7 +20,7 @@ public interface TaskService {
 
     TaskResponse get(UUID id, UUID farmId);
     TaskResponse update(UUID id, TaskUpdateRequest request, UUID farmId);
-    TaskResponse action(UUID id, UUID farmId, UUID actorUserId, boolean isMaster, String action);
+    TaskResponse action(UUID id, UUID farmId, UUID actorUserId, boolean isMaster, boolean isAdmin, String action);
     TaskResponse validate(UUID id, UUID farmId, UUID adminUserId, boolean approve);
     void delete(UUID id, UUID farmId);
     ProductivityStatsResponse productivity(UUID personnelId, UUID farmId);
@@ -31,4 +31,5 @@ public interface TaskService {
     void processUnvalidatedTasks();
     void updateDailyProductivity();
     void resetProductivityMetrics();
+    void processTasksDueForAutoStop();
 }

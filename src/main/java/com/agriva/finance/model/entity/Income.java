@@ -1,25 +1,27 @@
 package com.agriva.finance.model.entity;
 
-import com.agriva.shared.models.enums.Currency;
 import com.agriva.finance.model.enums.IncomeCategory;
 import com.agriva.shared.models.entity.AuditableEntity;
+import com.agriva.shared.models.enums.Currency;
 import jakarta.persistence.*;
 import lombok.*;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.UUID;
 
 @Entity
 @Table(name = "income")
-@Data
-@EqualsAndHashCode(callSuper = true)
+@Getter
+@Setter
 @Builder
 @NoArgsConstructor
 @AllArgsConstructor
 public class Income extends AuditableEntity {
 
-    @Id @GeneratedValue(strategy = GenerationType.UUID)
+    @Id
+    @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;
 
     @Column(name = "farm_id", nullable = false)
@@ -37,7 +39,8 @@ public class Income extends AuditableEntity {
     @Column(name = "income_date", nullable = false)
     private LocalDate incomeDate;
 
-    @Column(nullable = false) @Builder.Default
+    @Column(nullable = false)
+    @Builder.Default
     private int quantity = 1;
 
     @Column(name = "amount_received", nullable = false, precision = 19, scale = 4)
@@ -56,7 +59,8 @@ public class Income extends AuditableEntity {
     private UUID createdByUserId;
 
     @Enumerated(EnumType.STRING)
-    @Column(nullable = false, length = 3) @Builder.Default
+    @Column(nullable = false, length = 3)
+    @Builder.Default
     private Currency currency = Currency.XAF;
 
     @Enumerated(EnumType.STRING)
@@ -89,5 +93,21 @@ public class Income extends AuditableEntity {
         this.dueBalance = (expectedAmount != null && amountReceived != null)
                 ? expectedAmount.subtract(amountReceived)
                 : BigDecimal.ZERO;
+    }
+
+    public void markDeleted(LocalDateTime now) {
+        setDeletedAt(now);
+    }
+
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) return true;
+        if (!(o instanceof Income other)) return false;
+        return id != null && id.equals(other.id);
+    }
+
+    @Override
+    public int hashCode() {
+        return getClass().hashCode();
     }
 }

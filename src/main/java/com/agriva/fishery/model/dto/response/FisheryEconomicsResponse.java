@@ -24,23 +24,17 @@ public class FisheryEconomicsResponse {
     private LocalDate to;
     private String currency;
     private String note;
-
     private Long harvestedCount;
     private BigDecimal harvestedKg;
-
     private BigDecimal incomeTotal;
     private long incomeRecords;
-
     private BigDecimal expenseTotal;
     private long expenseRecords;
-
     private BigDecimal feedKg;
     private BigDecimal feedCost;
-
     private BigDecimal totalCost;
     private BigDecimal profit;
     private BigDecimal costPerKgHarvested;
-
     private String view;
     private RevenueBlock revenue;
     private CostBlock costs;

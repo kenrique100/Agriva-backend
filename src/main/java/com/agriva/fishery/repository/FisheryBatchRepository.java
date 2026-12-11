@@ -32,6 +32,7 @@ public interface FisheryBatchRepository extends JpaRepository<FisheryBatch, UUID
     @Query("SELECT b FROM FisheryBatch b WHERE b.id = :id AND b.farmId = :farmId")
     Optional<FisheryBatch> findByIdAndFarmId(@Param("id") UUID id,
                                              @Param("farmId") UUID farmId);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT b FROM FisheryBatch b " +
             "WHERE b.farmId = :farmId AND b.pondId = :pondId " +
@@ -42,8 +43,4 @@ public interface FisheryBatchRepository extends JpaRepository<FisheryBatch, UUID
             @Param("farmId") UUID farmId,
             @Param("pondId") UUID pondId,
             @Param("species") String species);
-
-    default boolean existsByIdAndFarmId(UUID id, UUID farmId) {
-        return findByIdAndFarmId(id, farmId).isPresent();
-    }
 }

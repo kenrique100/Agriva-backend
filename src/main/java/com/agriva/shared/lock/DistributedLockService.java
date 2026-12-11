@@ -18,25 +18,11 @@ public class DistributedLockService {
 
     private final StringRedisTemplate redisTemplate;
 
-    /**
-     * Lua script ensures that we only delete the lock if the value matches
-     * our unique token. This prevents deleting a lock that was acquired by
-     * another instance after our lock expired.
-     */
     private static final DefaultRedisScript<Long> UNLOCK_SCRIPT = new DefaultRedisScript<>(
             "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end",
             Long.class
     );
 
-    /**
-     * Attempts to acquire a distributed lock. If successful, it executes
-     * the provided task and releases the lock. If not, it returns null.
-     *
-     * @param lockKey  The unique name of the lock (e.g., "retention-cleanup").
-     * @param timeout  The maximum time to hold the lock before it auto-expires.
-     * @param task     The task to run while the lock is held.
-     * @return The result of the task, or null if the lock couldn't be acquired.
-     */
     public <T> T runIfLocked(String lockKey, Duration timeout, Supplier<T> task) {
         String lockValue = UUID.randomUUID().toString();
 

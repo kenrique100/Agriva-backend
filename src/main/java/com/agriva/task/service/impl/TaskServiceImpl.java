@@ -1,11 +1,8 @@
 package com.agriva.task.service.impl;
 
 import com.agriva.personnel.models.entity.Personnel;
-import com.agriva.personnel.repository.PersonnelRepository;
 import com.agriva.shared.exception.BusinessException;
 import com.agriva.shared.exception.PersonnelAccessDeniedException;
-import com.agriva.shared.exception.PersonnelNotFoundException;
-import com.agriva.shared.exception.TaskNotFoundException;
 import com.agriva.task.kafka.producer.TaskProducer;
 import com.agriva.task.mapper.TaskMapper;
 import com.agriva.task.model.dto.requests.TaskCreateRequest;
@@ -24,6 +21,9 @@ import com.agriva.task.repository.TaskRepository;
 import com.agriva.task.service.TaskAssignmentRules;
 import com.agriva.task.service.TaskService;
 import com.agriva.task.utils.TaskExcelParser;
+import com.agriva.task.utils.TaskHelper;
+import com.agriva.task.utils.TaskProductivityHelper;
+import com.agriva.task.utils.TaskTimeCalculator;
 import com.agriva.task.utils.TaskValidator;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
@@ -35,17 +35,12 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
-import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
-import java.util.Set;
 import java.util.UUID;
-import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
@@ -53,7 +48,6 @@ import java.util.stream.Collectors;
 public class TaskServiceImpl implements TaskService {
 
     private final TaskRepository taskRepository;
-    private final PersonnelRepository personnelRepository;
     private final StagedTaskRepository stagedRepo;
     private final TaskValidator validator;
     private final TaskMapper mapper;
@@ -61,12 +55,14 @@ public class TaskServiceImpl implements TaskService {
     private final TaskExcelParser excelParser;
     private final ObjectMapper objectMapper;
     private final TaskAssignmentRules assignmentRules;
+    private final TaskHelper helper;
+    private final TaskTimeCalculator timeCalculator;
+    private final TaskProductivityHelper productivityHelper;
 
     @Override
     @Transactional
     public TaskResponse create(TaskCreateRequest req, UUID farmId, UUID assignedByUserId) {
         Personnel p = assignmentRules.validateAssignable(req.getPersonnelId(), farmId, null);
-
         Task t = Task.builder()
                 .farmId(farmId)
                 .personnelId(p.getId())
@@ -78,15 +74,12 @@ public class TaskServiceImpl implements TaskService {
                 .status(TaskStatus.PENDING)
                 .assignedByUserId(assignedByUserId)
                 .build();
-
         try {
-            Task saved = taskRepository.saveAndFlush(t);
-            return mapper.toResponse(saved);
+            return mapper.toResponse(taskRepository.saveAndFlush(t));
         } catch (DataIntegrityViolationException e) {
-            if (isOneOpenTaskViolation(e)) {
+            if (helper.isOneOpenTaskViolation(e)) {
                 throw new BusinessException(String.format(
-                        "%s already has an open task. Finish or cancel it first.",
-                        p.getName()));
+                        "%s already has an open task. Finish or cancel it first.", p.getName()));
             }
             throw e;
         }
@@ -95,12 +88,10 @@ public class TaskServiceImpl implements TaskService {
     @Override
     @Transactional(readOnly = true)
     public Page<TaskResponse> list(UUID farmId, UUID personnelId, String status, Pageable pageable) {
-        TaskStatus statusEnum = parseStatus(status);
-
+        TaskStatus statusEnum = helper.parseStatus(status);
         Page<Task> page;
         if (personnelId != null && statusEnum != null) {
-            page = taskRepository.findByFarmIdAndPersonnelIdAndStatusLive(
-                    farmId, personnelId, statusEnum, pageable);
+            page = taskRepository.findByFarmIdAndPersonnelIdAndStatusLive(farmId, personnelId, statusEnum, pageable);
         } else if (personnelId != null) {
             page = taskRepository.findByFarmIdAndPersonnelIdLive(farmId, personnelId, pageable);
         } else if (statusEnum != null) {
@@ -108,46 +99,20 @@ public class TaskServiceImpl implements TaskService {
         } else {
             page = taskRepository.findByFarmIdLive(farmId, pageable);
         }
-
-        List<UUID> personnelIds = page.getContent().stream()
-                .map(Task::getPersonnelId)
-                .filter(Objects::nonNull)
-                .distinct()
-                .toList();
-
-        Map<UUID, String> nameById = personnelIds.isEmpty()
-                ? Map.of()
-                : personnelRepository.findAllById(personnelIds).stream()
-                  .filter(p -> farmId.equals(p.getFarmId()))
-                  .filter(p -> p.getDeletedAt() == null)
-                  .collect(Collectors.toMap(
-                          Personnel::getId,
-                          p -> p.getName() != null ? p.getName() : "Unknown",
-                          (a, b) -> a));
-
+        Map<UUID, String> nameById = helper.resolvePersonnelNames(page.getContent(), farmId);
         return page.map(t -> mapper.toResponse(t, nameById));
-    }
-
-    private TaskStatus parseStatus(String status) {
-        if (status == null || status.isBlank()) return null;
-        try {
-            return TaskStatus.valueOf(status.trim().toUpperCase());
-        } catch (IllegalArgumentException e) {
-            throw new BusinessException("Invalid status filter: " + status);
-        }
     }
 
     @Override
     @Transactional(readOnly = true)
     public TaskResponse get(UUID id, UUID farmId) {
-        return mapper.toResponse(load(id, farmId));
+        return mapper.toResponse(helper.load(id, farmId));
     }
 
     @Override
     @Transactional
     public TaskResponse update(UUID id, TaskUpdateRequest req, UUID farmId) {
-        Task t = load(id, farmId);
-
+        Task t = helper.load(id, farmId);
         if (t.getStatus() == TaskStatus.CANCELLED) {
             throw new BusinessException("Cannot edit a cancelled task");
         }
@@ -156,26 +121,20 @@ public class TaskServiceImpl implements TaskService {
                 && !req.getPersonnelId().equals(t.getPersonnelId())) {
             throw new BusinessException("Cannot reassign a completed task");
         }
-
         if (req.getTitle() != null) t.setTitle(req.getTitle());
         if (req.getDescription() != null) t.setDescription(req.getDescription());
         if (req.getDeadline() != null) t.setDeadline(req.getDeadline());
         if (req.getExpectedHours() != null) t.setExpectedHours(req.getExpectedHours());
         if (req.getPondId() != null) t.setPondId(req.getPondId());
-
         if (req.getPersonnelId() != null && !req.getPersonnelId().equals(t.getPersonnelId())) {
-            Personnel p = assignmentRules.validateAssignable(
-                    req.getPersonnelId(), farmId, id);
+            Personnel p = assignmentRules.validateAssignable(req.getPersonnelId(), farmId, id);
             t.setPersonnelId(p.getId());
         }
-
         try {
-            Task saved = taskRepository.saveAndFlush(t);
-            return mapper.toResponse(saved);
+            return mapper.toResponse(taskRepository.saveAndFlush(t));
         } catch (DataIntegrityViolationException e) {
-            if (isOneOpenTaskViolation(e)) {
-                throw new BusinessException(
-                        "The new assignee already has an open task. Finish or cancel it first.");
+            if (helper.isOneOpenTaskViolation(e)) {
+                throw new BusinessException("The new assignee already has an open task. Finish or cancel it first.");
             }
             throw e;
         }
@@ -183,27 +142,22 @@ public class TaskServiceImpl implements TaskService {
 
     @Override
     @Transactional
-    public TaskResponse action(UUID id, UUID farmId, UUID actorUserId, boolean isMaster, String action) {
+    public TaskResponse action(UUID id, UUID farmId, UUID actorUserId,
+                               boolean isMaster, boolean isAdmin, String action) {
         if (action == null || action.isBlank()) {
             throw new BusinessException("Action is required");
         }
+        String a = action.trim().toUpperCase();
+        Task t = helper.load(id, farmId);
 
-        Task t = load(id, farmId);
-
-        if (!isMaster) {
-            Personnel own = personnelRepository.findById(t.getPersonnelId())
-                    .orElseThrow(() -> new PersonnelAccessDeniedException("Personnel not found"));
-            if (own.getUserId() == null || !actorUserId.equals(own.getUserId())) {
-                throw new PersonnelAccessDeniedException("You can only act on your own tasks");
-            }
-            if ("CANCEL".equalsIgnoreCase(action)) {
-                throw new PersonnelAccessDeniedException(
-                        "Only the farm master can cancel and remove tasks");
-            }
+        if (!isMaster && !isAdmin) {
+            helper.assertActorOwnsTask(t, actorUserId, farmId);
+        }
+        if ("CANCEL".equals(a) && !isMaster) {
+            throw new PersonnelAccessDeniedException("Only the farm master can cancel and remove tasks");
         }
 
-        validator.validateAction(t, action);
-        String a = action.toUpperCase();
+        validator.validateAction(t, a);
         LocalDateTime now = LocalDateTime.now();
 
         switch (a) {
@@ -213,7 +167,7 @@ public class TaskServiceImpl implements TaskService {
                 t.setLastResumeTime(now);
             }
             case "PAUSE" -> {
-                accumulateSegment(t, now);
+                timeCalculator.accumulateSegment(t, now);
                 t.setStopTime(now);
                 t.setStatus(TaskStatus.PAUSED);
             }
@@ -223,13 +177,13 @@ public class TaskServiceImpl implements TaskService {
                 t.setStatus(TaskStatus.IN_PROGRESS);
             }
             case "STOP" -> {
-                accumulateSegment(t, now);
+                timeCalculator.accumulateSegment(t, now);
                 t.setStopTime(now);
                 t.setStatus(TaskStatus.STOPPED);
             }
             case "SUBMIT" -> {
                 if (t.getStatus() == TaskStatus.IN_PROGRESS || t.getStatus() == TaskStatus.PAUSED) {
-                    accumulateSegment(t, now);
+                    timeCalculator.accumulateSegment(t, now);
                     t.setStopTime(now);
                 }
                 t.setIsSubmitted(true);
@@ -239,36 +193,21 @@ public class TaskServiceImpl implements TaskService {
                 t.setStatus(TaskStatus.CANCELLED);
                 t.setStopTime(now);
                 TaskResponse snapshot = mapper.toResponse(t);
-
                 stagedRepo.clearMovedTaskId(t.getId());
                 taskRepository.delete(t);
-
-                log.info("Task {} action=CANCEL — hard deleted by user={} isMaster={}",
-                        id, actorUserId, isMaster);
+                log.info("Task {} action=CANCEL — hard deleted by user={} isMaster={}", id, actorUserId, true);
                 return snapshot;
             }
         }
-        log.info("Task {} action={} by user={} isMaster={}", id, a, actorUserId, isMaster);
+        log.info("Task {} action={} by user={} isMaster={} isAdmin={}", id, a, actorUserId, isMaster, isAdmin);
         return mapper.toResponse(taskRepository.save(t));
-    }
-
-    private void accumulateSegment(Task t, LocalDateTime now) {
-        LocalDateTime segmentStart = t.getLastResumeTime() != null
-                ? t.getLastResumeTime()
-                : t.getStartTime();
-        if (segmentStart == null) return;
-        long minutes = Math.max(0, Duration.between(segmentStart, now).toMinutes());
-        long total = (t.getTotalWorkedMinutes() == null ? 0L : t.getTotalWorkedMinutes()) + minutes;
-        t.setTotalWorkedMinutes(total);
-        t.setActualHours(total / 60.0);
     }
 
     @Override
     @Transactional
     public TaskResponse validate(UUID id, UUID farmId, UUID adminUserId, boolean approve) {
-        Task t = load(id, farmId);
+        Task t = helper.load(id, farmId);
         validator.validateCanValidate(t);
-
         t.setValidationTime(LocalDateTime.now());
         t.setValidatedByUserId(adminUserId);
         t.setIsSubmitted(false);
@@ -276,8 +215,8 @@ public class TaskServiceImpl implements TaskService {
         if (approve) {
             t.setIsValidated(true);
             t.setStatus(TaskStatus.COMPLETED);
-            personnelRepository.findById(t.getPersonnelId())
-                    .ifPresent(p -> rollProductivity(p, t.getActualHours()));
+            helper.findTaskPersonnel(t, farmId)
+                    .ifPresent(p -> productivityHelper.rollProductivity(p, t.getActualHours()));
             log.info("Task {} validated (approved) by {}", id, adminUserId);
             return mapper.toResponse(taskRepository.save(t));
         }
@@ -286,76 +225,33 @@ public class TaskServiceImpl implements TaskService {
         t.setStatus(TaskStatus.CANCELLED);
         if (t.getStopTime() == null) t.setStopTime(LocalDateTime.now());
         TaskResponse snapshot = mapper.toResponse(t);
-
         stagedRepo.clearMovedTaskId(t.getId());
         taskRepository.delete(t);
-
         log.info("Task {} rejected — hard deleted by {}", id, adminUserId);
         return snapshot;
-    }
-
-    private void rollProductivity(Personnel p, Double hours) {
-        if (hours == null || hours <= 0) return;
-        LocalDate today = LocalDate.now();
-        if (!today.equals(p.getLastProductivityUpdate())) {
-            int days = p.getWorkingDaysCount() == null ? 0 : p.getWorkingDaysCount();
-            p.setWorkingDaysCount(days + 1);
-            p.setLastProductivityUpdate(today);
-        }
-        p.setTotalHoursWorkedLast30Days(
-                (p.getTotalHoursWorkedLast30Days() == null ? 0.0 : p.getTotalHoursWorkedLast30Days()) + hours);
-        personnelRepository.save(p);
     }
 
     @Override
     @Transactional
     public void delete(UUID id, UUID farmId) {
-        Task t = load(id, farmId);
-
+        Task t = helper.load(id, farmId);
         if (t.getStatus() == TaskStatus.COMPLETED) {
             throw new BusinessException(
                     "Completed tasks cannot be deleted — they are the productivity "
                             + "audit record for this person. Leave them as completed "
                             + "history or reopen via action=UNCOMPLETED.");
         }
-
         stagedRepo.clearMovedTaskId(t.getId());
         taskRepository.delete(t);
-
         log.info("Hard-deleted task {} (final status was {})", id, t.getStatus());
     }
 
     @Override
     @Transactional(readOnly = true)
     public ProductivityStatsResponse productivity(UUID personnelId, UUID farmId) {
-        Personnel p = personnelRepository.findByIdAndFarmIdLive(personnelId, farmId)
-                .orElseThrow(() -> new PersonnelNotFoundException(
-                        "Personnel not found: " + personnelId));
-
+        Personnel p = helper.loadPersonnel(personnelId, farmId);
         List<Task> tasks = taskRepository.findByPersonnelIdAndIsValidatedLive(personnelId, true);
-        double hours = tasks.stream()
-                .mapToDouble(t -> t.getActualHours() != null ? t.getActualHours() : 0.0)
-                .sum();
-        int days = p.getWorkingDaysCount() == null ? 0 : p.getWorkingDaysCount();
-        double dailyAvg = days > 0 ? hours / days : 0.0;
-
-        double expectedHours = tasks.stream()
-                .mapToDouble(t -> t.getExpectedHours() != null ? t.getExpectedHours() : 0)
-                .sum();
-        double pct = expectedHours > 0 ? (hours / expectedHours) * 100.0 : 0.0;
-
-        LocalDate periodStart = p.getCurrentPeriodStartDate() != null
-                ? p.getCurrentPeriodStartDate()
-                : LocalDate.now();
-
-        return ProductivityStatsResponse.builder()
-                .totalHoursWorked(hours)
-                .dailyAverage(dailyAvg)
-                .workingDays(days)
-                .periodStartDate(periodStart)
-                .periodEndDate(LocalDate.now())
-                .productivityPercentage(pct)
-                .build();
+        return productivityHelper.buildStats(p, tasks);
     }
 
     @Override
@@ -373,7 +269,7 @@ public class TaskServiceImpl implements TaskService {
     @Override
     @Transactional
     public void processUnvalidatedTasks() {
-        LocalDateTime cutoff = LocalDate.now().minusDays(1).atStartOfDay();
+        LocalDateTime cutoff = LocalDateTime.now().minusHours(24);
         List<Task> unvalidated = taskRepository.findSubmittedTasksWithStopTimeBefore(
                 TaskStatus.SUBMITTED, cutoff);
         unvalidated.forEach(t -> {
@@ -392,53 +288,40 @@ public class TaskServiceImpl implements TaskService {
     @Transactional
     public void updateDailyProductivity() {
         LocalDateTime since = LocalDate.now().minusDays(30).atStartOfDay();
-        List<Personnel> staff = personnelRepository.findAll().stream()
-                .filter(p -> p.getDeletedAt() == null)
-                .filter(p -> !Boolean.TRUE.equals(p.getIsFarmOwner()))
-                .toList();
-
+        List<Personnel> staff = helper.loadAllActiveStaff();
         int updated = 0;
         for (Personnel p : staff) {
             List<Task> validated = taskRepository.findValidatedSince(p.getId(), since);
-            double hours = 0.0;
-            Set<LocalDate> days = new HashSet<>();
-            for (Task t : validated) {
-                if (t.getValidationTime() == null) continue;
-                hours += (t.getActualHours() != null ? t.getActualHours() : 0.0);
-                days.add(t.getValidationTime().toLocalDate());
-            }
-
-            boolean changed = false;
-            if (p.getTotalHoursWorkedLast30Days() == null
-                    || Math.abs(p.getTotalHoursWorkedLast30Days() - hours) > 0.001) {
-                p.setTotalHoursWorkedLast30Days(hours);
-                changed = true;
-            }
-            int dayCount = days.size();
-            if (p.getTotalProductiveDays() == null || p.getTotalProductiveDays() != dayCount) {
-                p.setTotalProductiveDays(dayCount);
-                changed = true;
-            }
-            if (changed) {
-                p.setLastProductivityUpdate(LocalDate.now());
-                personnelRepository.save(p);
+            if (productivityHelper.applyAndSave(p, productivityHelper.snapshot(validated))) {
                 updated++;
             }
         }
-        log.info("Daily productivity updated — {} staff scanned, {} changed",
-                staff.size(), updated);
+        log.info("Daily productivity updated — {} staff scanned, {} changed", staff.size(), updated);
     }
 
     @Override
     @Transactional
     public void resetProductivityMetrics() {
-        int n = personnelRepository.bulkResetProductivity(LocalDate.now());
+        int n = helper.bulkResetProductivity();
         log.info("Reset 30-day productivity metrics for {} active staff", n);
     }
 
     @Override
-    public TaskBulkUploadResponse bulkUpload(MultipartFile file, UUID farmId,
-                                             UUID userId, String email) {
+    @Transactional
+    public void processTasksDueForAutoStop() {
+        List<Task> running = taskRepository.findTasksDueForAutoStop();
+        if (running.isEmpty()) return;
+        LocalDateTime now = LocalDateTime.now();
+        int processed = 0;
+        for (Task t : running) {
+            if (timeCalculator.autoStopOne(t, now)) processed++;
+        }
+        taskRepository.saveAll(running);
+        log.info("Auto-stopped {} overdue task(s) out of {} candidates", processed, running.size());
+    }
+
+    @Override
+    public TaskBulkUploadResponse bulkUpload(MultipartFile file, UUID farmId, UUID userId, String email) {
         if (file == null || file.isEmpty()) {
             throw new IllegalArgumentException("Excel file is required");
         }
@@ -447,10 +330,8 @@ public class TaskServiceImpl implements TaskService {
         catch (Exception e) {
             throw new IllegalArgumentException("Failed to read Excel file: " + e.getMessage(), e);
         }
-
         TaskBulkUploadResponse response = new TaskBulkUploadResponse();
         response.setTotalRows(rows.size());
-
         for (TaskExcelParser.ParsedRow row : rows) {
             if (row.isError()) {
                 response.setFailed(response.getFailed() + 1);
@@ -472,7 +353,6 @@ public class TaskServiceImpl implements TaskService {
                         row.rowNumber(), null, "FAILED", e.getMessage()));
             }
         }
-
         log.info("Bulk task upload for farm {}: total={}, queued={}, failed={}",
                 farmId, response.getTotalRows(), response.getQueued(), response.getFailed());
         return response;
@@ -483,8 +363,12 @@ public class TaskServiceImpl implements TaskService {
     public Page<StagedTaskResponse> listStaging(UUID farmId, String status, Pageable pageable) {
         Page<StagedTask> page;
         if (status != null && !status.isBlank()) {
-            page = stagedRepo.findByFarmIdAndStatus(
-                    farmId, StagedTaskStatus.valueOf(status.toUpperCase()), pageable);
+            StagedTaskStatus parsed;
+            try { parsed = StagedTaskStatus.valueOf(status.trim().toUpperCase()); }
+            catch (IllegalArgumentException e) {
+                throw new BusinessException("Invalid staging status filter: " + status);
+            }
+            page = stagedRepo.findByFarmIdAndStatus(farmId, parsed, pageable);
         } else {
             page = stagedRepo.findByFarmId(farmId, pageable);
         }
@@ -504,15 +388,5 @@ public class TaskServiceImpl implements TaskService {
             out.put(s.name(), stagedRepo.countByFarmIdAndStatus(farmId, s));
         }
         return out;
-    }
-
-    private Task load(UUID id, UUID farmId) {
-        return taskRepository.findByIdAndFarmIdLive(id, farmId)
-                .orElseThrow(() -> new TaskNotFoundException("Task not found with ID: " + id));
-    }
-
-    private static boolean isOneOpenTaskViolation(DataIntegrityViolationException e) {
-        String msg = e.getMostSpecificCause().getMessage();
-        return msg != null && msg.contains("ux_tasks_one_open_per_ personnel");
     }
 }

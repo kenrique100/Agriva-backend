@@ -18,9 +18,9 @@ public interface PondStockService {
 
     StockUpsertResult addStock(UUID pondId, PondStockRequest request, UUID farmId, UUID userId);
 
-    PondStock decrementForMortality(Pond pond, String species, long quantity,
-                                    LocalDate occurredOn, String reason,
-                                    UUID userId, UUID mortalityRecordId);
+    void decrementForMortality(Pond pond, String species, long quantity,
+                               LocalDate occurredOn, String reason,
+                               UUID userId, UUID mortalityRecordId);
 
     void applyGrowthSampleIfNewer(Pond pond, String species,
                                   BigDecimal averageWeightG, LocalDate sampledAt);
@@ -47,7 +47,9 @@ public interface PondStockService {
     Page<PondMovementResponse> getMovements(UUID farmId, UUID pondId, LocalDate from,
                                             LocalDate to, StockMovementType type, Pageable pageable);
 
-    Harvest addPayment(UUID pondId, UUID harvestId, HarvestPaymentRequest request, UUID farmId, UUID userId);
+    Harvest addPayment(UUID pondId, UUID harvestId, HarvestPaymentRequest request,
+                       UUID farmId, UUID userId);
 
-    void voidHarvest(UUID pondId, UUID harvestId, HarvestVoidRequest request, UUID farmId, UUID userId);
+    void voidHarvest(UUID pondId, UUID harvestId, HarvestVoidRequest request,
+                     UUID farmId, UUID userId);
 }

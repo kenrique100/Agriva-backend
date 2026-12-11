@@ -1,16 +1,15 @@
 package com.agriva.finance.service.impl;
 
 import com.agriva.finance.events.InvestmentActivatedEvent;
-import com.agriva.shared.exception.InvestmentNotFoundException;
 import com.agriva.finance.mapper.InvestmentMapper;
 import com.agriva.finance.model.dto.request.InvestmentRequest;
 import com.agriva.finance.model.dto.response.InvestmentResponse;
 import com.agriva.finance.model.entity.Investment;
-import com.agriva.identity.models.entity.User;
-import com.agriva.shared.models.enums.Currency;
-import com.agriva.identity.repository.AuthRepository;
 import com.agriva.finance.repository.InvestmentRepository;
 import com.agriva.finance.service.InvestmentService;
+import com.agriva.identity.port.FinanceUserLookupPort;
+import com.agriva.shared.exception.InvestmentNotFoundException;
+import com.agriva.shared.models.enums.Currency;
 import com.agriva.shared.models.ref.UserRef;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -36,7 +35,7 @@ import java.util.stream.Collectors;
 public class InvestmentServiceImpl implements InvestmentService {
 
     private final InvestmentRepository investmentRepo;
-    private final AuthRepository authRepository;
+    private final FinanceUserLookupPort userLookupPort;
     private final InvestmentMapper mapper;
     private final ApplicationEventPublisher eventPublisher;
 
@@ -70,7 +69,11 @@ public class InvestmentServiceImpl implements InvestmentService {
     @Transactional(readOnly = true)
     public Page<InvestmentResponse> listInvestments(UUID farmId, Pageable pageable) {
         Page<Investment> page = investmentRepo.findByFarmIdLive(farmId, pageable);
-        Map<UUID, UserRef> userById = lookupUsers(page.getContent());
+        Map<UUID, UserRef> users = userLookupPort.findUsers(
+                page.getContent().stream()
+                        .map(Investment::getCreatedByUserId)
+                        .filter(Objects::nonNull)
+                        .collect(Collectors.toSet()));
 
         List<UUID> ids = page.getContent().stream().map(Investment::getId).toList();
         Map<UUID, BigDecimal> spentById = new HashMap<>();
@@ -81,7 +84,7 @@ public class InvestmentServiceImpl implements InvestmentService {
         }
 
         return page.map(inv -> mapper.toResponse(
-                inv, userById, spentById.getOrDefault(inv.getId(), BigDecimal.ZERO)));
+                inv, users, spentById.getOrDefault(inv.getId(), BigDecimal.ZERO)));
     }
 
     @Override
@@ -111,10 +114,15 @@ public class InvestmentServiceImpl implements InvestmentService {
             throw new IllegalArgumentException(
                     "Cannot reduce investment below already-spent amount of " + spent.toPlainString());
         }
+        Currency newCurrency = request.getCurrency() == null ? Currency.USD : request.getCurrency();
+        if (investment.getCurrency() != newCurrency && spent.signum() > 0) {
+            throw new IllegalArgumentException(
+                    "Cannot change currency of investment with linked expenses");
+        }
 
         investment.setAmount(request.getAmount());
         investment.setTransactionId(request.getTransactionId());
-        investment.setCurrency(request.getCurrency() == null ? Currency.USD : request.getCurrency());
+        investment.setCurrency(newCurrency);
         investment.setInvestorName(request.getInvestorName());
         investment.setType(request.getType());
         investment.setDescription(request.getDescription());
@@ -141,8 +149,7 @@ public class InvestmentServiceImpl implements InvestmentService {
                     "Cannot delete investment with linked expenses. Spent: " + spent.toPlainString());
         }
 
-        investment.setDeletedAt(LocalDateTime.now());
-        investment.setActive(false);
+        investment.markDeleted(LocalDateTime.now());
         investmentRepo.save(investment);
         log.info("Soft-deleted investment {} from farm {}", id, farmId);
     }
@@ -161,8 +168,7 @@ public class InvestmentServiceImpl implements InvestmentService {
         Investment investment = investmentRepo.findByIdAndFarmIdLive(id, farmId)
                 .orElseThrow(() -> new InvestmentNotFoundException("Investment not found with ID: " + id));
         if (investment.isActive()) {
-            investment.setActive(false);
-            investment.setActivatedAt(null);
+            investment.deactivate();
             investmentRepo.saveAndFlush(investment);
             log.info("Investment {} deactivated for farm {}", id, farmId);
         }
@@ -173,39 +179,24 @@ public class InvestmentServiceImpl implements InvestmentService {
         if (target.isActive()) return target;
 
         investmentRepo.findActiveForUpdate(target.getFarmId()).ifPresent(current -> {
-            current.setActive(false);
-            current.setActivatedAt(null);
+            current.deactivate();
             investmentRepo.saveAndFlush(current);
         });
 
-        target.setActive(true);
-        target.setActivatedAt(LocalDateTime.now());
+        target.activate(LocalDateTime.now());
         Investment saved = investmentRepo.saveAndFlush(target);
 
         eventPublisher.publishEvent(new InvestmentActivatedEvent(saved.getFarmId(), saved.getId()));
-
         log.info("Investment {} is now active for farm {}", saved.getId(), saved.getFarmId());
         return saved;
     }
 
     private InvestmentResponse toResponseWithSpend(Investment inv) {
         BigDecimal spent = investmentRepo.sumExpensesByInvestmentIdOrZero(inv.getId());
-        return mapper.toResponse(inv, lookupUsers(List.of(inv)), spent);
-    }
-
-    private Map<UUID, UserRef> lookupUsers(List<Investment> investments) {
-        Set<UUID> userIds = investments.stream()
-                .map(Investment::getCreatedByUserId)
-                .filter(Objects::nonNull)
-                .collect(Collectors.toSet());
-        if (userIds.isEmpty()) return Map.of();
-        return authRepository.findAllById(userIds).stream()
-                .collect(Collectors.toMap(
-                        User::getId,
-                        u -> new UserRef(
-                                u.getId(), u.getEmail(), u.getUsername(),
-                                u.getRole(), u.getFarmId(),
-                                u.getCreatedAt(), u.getUpdatedAt()),
-                        (a, b) -> a));
+        Map<UUID, UserRef> users = userLookupPort.findUsers(
+                inv.getCreatedByUserId() == null
+                        ? Set.of()
+                        : Set.of(inv.getCreatedByUserId()));
+        return mapper.toResponse(inv, users, spent);
     }
 }

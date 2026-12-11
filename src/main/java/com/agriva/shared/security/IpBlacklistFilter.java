@@ -13,11 +13,6 @@ import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
 
-/**
- * Earliest guard in the chain. If the client IP has been blacklisted after
- * too many failed logins, reject with 429 + Retry-After without ever
- * touching Bcrypt, the JWT parser, or the database.
- */
 @Slf4j
 @RequiredArgsConstructor
 public class IpBlacklistFilter extends OncePerRequestFilter {

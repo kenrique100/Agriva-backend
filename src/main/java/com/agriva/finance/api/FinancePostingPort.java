@@ -1,17 +1,23 @@
 package com.agriva.finance.api;
 
 import com.agriva.shared.models.enums.Currency;
+
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.Optional;
 import java.util.UUID;
 
 public interface FinancePostingPort {
+
     PostingResult postExpense(ExpenseCommand cmd);
+
     PostingResult postIncome(IncomeCommand cmd);
-    void reverse(String sourceType, UUID sourceId);
-    Optional<UUID> find(String sourceType, UUID sourceId);
-    void updateIncomePayment(UUID sourceId, BigDecimal newAmountReceived);
+
+    void reverse(UUID farmId, String sourceType, UUID sourceId);
+
+    Optional<UUID> find(UUID farmId, String sourceType, UUID sourceId);
+
+    void updateIncomePayment(UUID farmId, String sourceType, UUID sourceId, BigDecimal newAmountReceived);
 
     record PostingResult(Status status, UUID id) {
         public enum Status { BOOKED, ALREADY_BOOKED, UNBOOKED }

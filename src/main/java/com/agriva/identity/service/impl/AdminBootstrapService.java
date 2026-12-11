@@ -20,7 +20,7 @@ public class AdminBootstrapService {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void createAdminIfAbsent(String email, String username, String rawPassword) {
-        if (authRepository.findByEmail(email).isPresent()) {
+        if (authRepository.findByEmailLive(email).isPresent()) {
             log.info("Admin already exists with email: {}", email);
             return;
         }
@@ -36,6 +36,6 @@ public class AdminBootstrapService {
     }
 
     public long countByRole(String role) {
-        return authRepository.findByRole(role).size();
+        return authRepository.countByRoleLive(role);
     }
 }

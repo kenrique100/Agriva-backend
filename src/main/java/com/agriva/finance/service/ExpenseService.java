@@ -26,8 +26,6 @@ public interface ExpenseService {
 
     Page<ExpenseResponse> listExpenses(UUID farmId, Pageable pageable);
 
-    CursorPageResponse<ExpenseResponse> listExpensesByCursor(UUID farmId, String cursor, int size);
-
     ExpenseResponse getExpense(UUID id, UUID farmId);
 
     ExpenseResponse updateExpense(UUID id, ExpenseRequest request, UUID farmId);

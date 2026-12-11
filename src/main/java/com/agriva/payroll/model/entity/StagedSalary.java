@@ -10,18 +10,23 @@ import java.util.UUID;
 @Entity
 @Table(name = "staged_salary")
 @IdClass(StagedSalaryId.class)
-@Data
+@Getter
+@Setter
 @Builder
 @NoArgsConstructor
 @AllArgsConstructor
+@EqualsAndHashCode(onlyExplicitlyIncluded = true)
+@ToString(exclude = "payloadJson")
 public class StagedSalary {
 
     @Id
     @Column(name = "id", nullable = false, updatable = false)
+    @EqualsAndHashCode.Include
     private UUID id;
 
     @Id
     @Column(name = "submitted_at", nullable = false, updatable = false)
+    @EqualsAndHashCode.Include
     private LocalDateTime submittedAt;
 
     @Column(name = "farm_id", nullable = false)

@@ -13,8 +13,6 @@ import java.util.UUID;
 @Repository
 public interface FarmRepository extends JpaRepository<Farm, UUID> {
 
-    boolean existsByName(String name);
-
     @Query("SELECT f FROM Farm f WHERE f.id = :id AND f.deletedAt IS NULL")
     Optional<Farm> findByIdLive(@Param("id") UUID id);
 

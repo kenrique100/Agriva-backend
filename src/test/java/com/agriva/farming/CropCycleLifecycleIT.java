@@ -8,22 +8,25 @@ import com.agriva.farming.model.dto.requests.HarvestRequest;
 import com.agriva.farming.model.dto.response.CropCycleResponse;
 import com.agriva.farming.model.dto.response.CropResponse;
 import com.agriva.farming.model.dto.response.FieldResponse;
+import com.agriva.farming.model.enums.CropCycleStatus;
 import com.agriva.farming.repository.*;
+import com.agriva.farming.services.CropCycleService;
+import com.agriva.farming.services.CropService;
+import com.agriva.farming.services.FieldService;
+import com.agriva.farming.services.HarvestService;
 import com.agriva.finance.repository.ExpenseRepository;
 import com.agriva.finance.repository.IncomeRepository;
 import com.agriva.finance.repository.InvestmentRepository;
 import com.agriva.finance.repository.TransactionRepository;
+import com.agriva.identity.models.dto.request.MasterRegisterRequest;
+import com.agriva.identity.models.dto.response.AuthResponse;
 import com.agriva.identity.repository.AuthRepository;
+import com.agriva.identity.service.AuthService;
 import com.agriva.payroll.repository.SalaryPaymentRepository;
+import com.agriva.personnel.models.enums.Gender;
 import com.agriva.personnel.repository.PersonnelRepository;
 import com.agriva.personnel.repository.PersonnelStatusHistoryRepository;
 import com.agriva.shared.exception.BusinessException;
-import com.agriva.identity.models.dto.response.AuthResponse;
-import com.agriva.identity.models.dto.request.MasterRegisterRequest;
-import com.agriva.personnel.models.enums.Gender;
-import com.agriva.farming.model.enums.CropCycleStatus;
-import com.agriva.identity.service.AuthService;
-import com.agriva.farming.services.CropManagementService;
 import com.agriva.task.repository.TaskRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -44,40 +47,29 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @Import(TestcontainersConfiguration.class)
 class CropCycleLifecycleIT {
 
-    @Autowired CropManagementService cropService;
+    @Autowired FieldService fieldService;
+    @Autowired CropService cropService;
+    @Autowired CropCycleService cycleService;
+    @Autowired HarvestService harvestService;
     @Autowired AuthService authService;
 
-    @Autowired
-    FieldRepository fieldRepo;
-    @Autowired
-    CropRepository cropRepo;
-    @Autowired
-    CropCycleRepository cycleRepo;
-    @Autowired
-    CropActivityRepository activityRepo;
+    @Autowired FieldRepository fieldRepo;
+    @Autowired CropRepository cropRepo;
+    @Autowired CropCycleRepository cycleRepo;
+    @Autowired CropActivityRepository activityRepo;
     @Autowired HarvestRepository harvestRepo;
     @Autowired StagedCropCycleRepository stagedRepo;
 
-    @Autowired
-    SalaryPaymentRepository salaryRepository;
-    @Autowired
-    TaskRepository taskRepository;
-    @Autowired
-    PersonnelStatusHistoryRepository historyRepository;
-    @Autowired
-    PersonnelRepository personnelRepository;
-    @Autowired
-    ExpenseRepository expenseRepository;
-    @Autowired
-    InvestmentRepository investmentRepository;
-    @Autowired
-    IncomeRepository incomeRepository;
-    @Autowired
-    TransactionRepository transactionRepository;
-    @Autowired
-    AuthRepository authRepository;
-    @Autowired
-    FarmRepository farmRepository;
+    @Autowired SalaryPaymentRepository salaryRepository;
+    @Autowired TaskRepository taskRepository;
+    @Autowired PersonnelStatusHistoryRepository historyRepository;
+    @Autowired PersonnelRepository personnelRepository;
+    @Autowired ExpenseRepository expenseRepository;
+    @Autowired InvestmentRepository investmentRepository;
+    @Autowired IncomeRepository incomeRepository;
+    @Autowired TransactionRepository transactionRepository;
+    @Autowired AuthRepository authRepository;
+    @Autowired FarmRepository farmRepository;
 
     UUID farmId;
 
@@ -126,7 +118,7 @@ class CropCycleLifecycleIT {
         CropCycleResponse cycle = createCycle("North Plot", "Maize", 90);
         UUID cycleId = cycle.getId();
 
-        CropCycleResponse growing = cropService.updateCycleStatus(cycleId, "GROWING", farmId);
+        CropCycleResponse growing = cycleService.updateCycleStatus(cycleId, "GROWING", farmId);
         assertThat(growing.getStatus()).isEqualTo("GROWING");
 
         HarvestRequest harvest = new HarvestRequest();
@@ -134,7 +126,7 @@ class CropCycleLifecycleIT {
         harvest.setQuantity(new BigDecimal("1200.50"));
         harvest.setUnit("KG");
         harvest.setQualityGrade("Grade A");
-        cropService.logHarvest(cycleId, harvest, farmId);
+        harvestService.logHarvest(cycleId, harvest, farmId);
 
         var persisted = cycleRepo.findById(cycleId).orElseThrow();
         assertThat(persisted.getStatus()).isEqualTo(CropCycleStatus.HARVESTED);
@@ -149,7 +141,7 @@ class CropCycleLifecycleIT {
     void failedStatus_canBeSetDirectly() {
         CropCycleResponse cycle = createCycle("North Plot", "Maize", 90);
 
-        CropCycleResponse failed = cropService.updateCycleStatus(
+        CropCycleResponse failed = cycleService.updateCycleStatus(
                 cycle.getId(), "FAILED", farmId);
 
         assertThat(failed.getStatus()).isEqualTo("FAILED");
@@ -163,7 +155,7 @@ class CropCycleLifecycleIT {
         CropCycleResponse cycle = createCycle("North Plot", "Maize", 90);
 
         assertThatThrownBy(() ->
-                cropService.updateCycleStatus(cycle.getId(), "NOT_A_STATUS", farmId))
+                cycleService.updateCycleStatus(cycle.getId(), "NOT_A_STATUS", farmId))
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("Invalid cycle status");
     }
@@ -172,7 +164,7 @@ class CropCycleLifecycleIT {
     void statusIsCaseInsensitive() {
         CropCycleResponse cycle = createCycle("North Plot", "Maize", 90);
 
-        CropCycleResponse growing = cropService.updateCycleStatus(
+        CropCycleResponse growing = cycleService.updateCycleStatus(
                 cycle.getId(), "growing", farmId);
         assertThat(growing.getStatus()).isEqualTo("GROWING");
     }
@@ -185,7 +177,7 @@ class CropCycleLifecycleIT {
         harvest.setHarvestDate(LocalDate.now());
         harvest.setQuantity(new BigDecimal("100.00"));
         harvest.setUnit("KG");
-        cropService.logHarvest(cycle.getId(), harvest, farmId);
+        harvestService.logHarvest(cycle.getId(), harvest, farmId);
 
         var persisted = cycleRepo.findById(cycle.getId()).orElseThrow();
         assertThat(persisted.getStatus()).isEqualTo(CropCycleStatus.HARVESTED);
@@ -195,7 +187,7 @@ class CropCycleLifecycleIT {
         FieldRequest fieldReq = new FieldRequest();
         fieldReq.setName(fieldName);
         fieldReq.setSizeHectares(new BigDecimal("1.00"));
-        FieldResponse field = cropService.createField(fieldReq, farmId);
+        FieldResponse field = fieldService.createField(fieldReq, farmId);
 
         CropRequest cropReq = new CropRequest();
         cropReq.setName(cropName);
@@ -206,6 +198,6 @@ class CropCycleLifecycleIT {
         cycleReq.setFieldId(field.getId());
         cycleReq.setCropId(crop.getId());
         cycleReq.setPlantingDate(LocalDate.now());
-        return cropService.createCycle(cycleReq, farmId);
+        return cycleService.createCycle(cycleReq, farmId);
     }
 }

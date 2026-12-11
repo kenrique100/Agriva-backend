@@ -8,8 +8,8 @@ import java.util.UUID;
 
 @Entity
 @Table(name = "farms")
-@Data
-@EqualsAndHashCode(callSuper = true)
+@Getter
+@Setter
 @Builder
 @NoArgsConstructor
 @AllArgsConstructor

@@ -23,6 +23,13 @@ public class TaskAssignmentRules {
     private final PersonnelRepository personnelRepository;
 
     public Personnel validateAssignable(UUID personnelId, UUID farmId, UUID excludeTaskId) {
+        if (personnelId == null) {
+            throw new BusinessException("Personnel is required");
+        }
+        if (farmId == null) {
+            throw new BusinessException("Farm is required");
+        }
+
         Personnel p = personnelRepository.findByIdAndFarmIdLive(personnelId, farmId)
                 .orElseThrow(() -> new PersonnelNotFoundException(
                         "Personnel not found with ID: " + personnelId));
@@ -44,7 +51,6 @@ public class TaskAssignmentRules {
         }
         return p;
     }
-
 
     public String validateAssignableOrError(UUID personnelId, UUID farmId, UUID excludeTaskId) {
         try {

@@ -3,40 +3,44 @@ package com.agriva.finance.controller;
 import com.agriva.finance.model.dto.request.TransactionRequest;
 import com.agriva.finance.model.dto.response.TransactionResponse;
 import com.agriva.finance.model.dto.response.TransactionSummaryResponse;
+import com.agriva.finance.service.TransactionService;
+import com.agriva.finance.utils.FinancePaginationValidator;
 import com.agriva.shared.models.dto.PageResponse;
 import com.agriva.shared.security.AuthenticatedUser;
-import com.agriva.finance.service.TransactionService;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
 import java.io.IOException;
 import java.io.PrintWriter;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 @RestController
 @RequestMapping("/api/v1/transactions")
 @RequiredArgsConstructor
-@Slf4j
 public class TransactionController {
 
+    private static final Set<String> SORTABLE = Set.of("occurredAt", "createdAt");
+
     private final TransactionService transactionService;
+    private final FinancePaginationValidator paginationValidator;
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     public ResponseEntity<TransactionResponse> create(
             @AuthenticationPrincipal AuthenticatedUser u,
             @Valid @RequestBody TransactionRequest request) {
-        return ResponseEntity.status(HttpStatus.CREATED).body(
-                transactionService.create(request, u.farmId(), u.userId()));
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(transactionService.create(request, u.farmId(), u.userId()));
     }
 
     @GetMapping
@@ -44,10 +48,9 @@ public class TransactionController {
             @AuthenticationPrincipal AuthenticatedUser u,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size) {
-        return ResponseEntity.ok(PageResponse.of(transactionService.list(
-                u.farmId(),
-                PageRequest.of(page, Math.min(size, 10),
-                        Sort.by(Sort.Direction.DESC, "occurredAt")))));
+        PageRequest pr = paginationValidator.validate(
+                page, size, Sort.by(Sort.Direction.DESC, "occurredAt"), SORTABLE, "occurredAt");
+        return ResponseEntity.ok(PageResponse.of(transactionService.list(u.farmId(), pr)));
     }
 
     @GetMapping("/{id}")
@@ -72,6 +75,22 @@ public class TransactionController {
             @PathVariable UUID id) {
         transactionService.delete(id, u.farmId());
         return ResponseEntity.noContent().build();
+    }
+
+    @PostMapping("/{id}/post")
+    @PreAuthorize("hasAnyRole('MASTER','ADMIN')")
+    public ResponseEntity<TransactionResponse> post(
+            @AuthenticationPrincipal AuthenticatedUser u,
+            @PathVariable UUID id) {
+        return ResponseEntity.ok(transactionService.post(id, u.farmId()));
+    }
+
+    @PostMapping("/{id}/void")
+    @PreAuthorize("hasAnyRole('MASTER','ADMIN')")
+    public ResponseEntity<TransactionResponse> voidTransaction(
+            @AuthenticationPrincipal AuthenticatedUser u,
+            @PathVariable UUID id) {
+        return ResponseEntity.ok(transactionService.voidTransaction(id, u.farmId()));
     }
 
     @GetMapping("/{id}/summary")

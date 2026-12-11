@@ -15,6 +15,12 @@ public final class ValidationRules {
 
     private ValidationRules() {}
 
+    /**
+     * @deprecated Task assignment validation now lives in
+     * {@code com.agriva.task.service.TaskAssignmentRules}. Use
+     * {@code TaskAssignmentRules#validateAssignableOrError} from the Task module.
+     */
+    @Deprecated(since = "task-module-consolidation")
     public static Personnel assertTaskAssignable(
             PersonnelRepository personnelRepo,
             TaskOpenTaskChecker openTaskChecker,
@@ -55,6 +61,10 @@ public final class ValidationRules {
         return p;
     }
 
+    /**
+     * @deprecated Use {@code TaskAssignmentRules#validateAssignableOrError} instead.
+     */
+    @Deprecated(since = "task-module-consolidation")
     public static String taskAssignableError(
             PersonnelRepository personnelRepo,
             TaskOpenTaskChecker openTaskChecker,
@@ -74,6 +84,12 @@ public final class ValidationRules {
         }
     }
 
+    /**
+     * @deprecated Salary eligibility is being consolidated into
+     * {@code com.agriva.payroll.utils.SalaryValidator}. Retained only for the
+     * staged-salary processing path until that migration completes.
+     */
+    @Deprecated(since = "payroll-module-consolidation")
     public static Personnel assertSalaryPayable(
             PersonnelRepository personnelRepo,
             java.util.UUID personnelId,
@@ -107,6 +123,10 @@ public final class ValidationRules {
         return p;
     }
 
+    /**
+     * @deprecated Use {@code SalaryValidator} in the Payroll module.
+     */
+    @Deprecated(since = "payroll-module-consolidation")
     public static String salaryPayableError(
             PersonnelRepository personnelRepo,
             java.util.UUID personnelId,
@@ -122,6 +142,7 @@ public final class ValidationRules {
         }
     }
 
+    @Deprecated(since = "task-module-consolidation")
     @FunctionalInterface
     public interface TaskOpenTaskChecker {
         void assertNoOpenTask(java.util.UUID personnelId,

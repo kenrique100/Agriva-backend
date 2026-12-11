@@ -1,5 +1,8 @@
 package com.agriva.fishery.model.enums;
 
+import lombok.Getter;
+
+@Getter
 public enum GrowthManagement {
     GOOD("Good"),
     HIGH_PRODUCTION("High production potential"),
@@ -11,7 +14,4 @@ public enum GrowthManagement {
         this.displayName = displayName;
     }
 
-    public String getDisplayName() {
-        return displayName;
-    }
 }

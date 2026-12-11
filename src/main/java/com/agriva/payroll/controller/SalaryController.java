@@ -12,12 +12,15 @@ import com.agriva.shared.exception.PersonnelAccessDeniedException;
 import com.agriva.shared.models.dto.PageResponse;
 import com.agriva.shared.security.AuthenticatedUser;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.http.*;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -27,10 +30,16 @@ import java.util.UUID;
 @RestController
 @RequestMapping("/api/v1/salaries")
 @RequiredArgsConstructor
+@Validated
 public class SalaryController {
+
+    private static final int MAX_PAGE_SIZE = 100;
 
     private final SalaryService salaryService;
     private final PersonnelService personnelService;
+
+    private static int safePage(int page) { return Math.max(page, 0); }
+    private static int safeSize(int size) { return Math.clamp(size, 1, MAX_PAGE_SIZE); }
 
     private UUID resolveOwnPersonnelId(AuthenticatedUser u) {
         var own = personnelService.getOwnProfile(u.userId());
@@ -59,7 +68,6 @@ public class SalaryController {
     }
 
     @PostMapping(value = "/bulk", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    @ResponseStatus(HttpStatus.ACCEPTED)
     @PreAuthorize("hasAnyRole('MASTER','ADMIN')")
     public ResponseEntity<SalaryBulkUploadResponse> bulkUpload(
             @AuthenticationPrincipal AuthenticatedUser u,
@@ -72,8 +80,8 @@ public class SalaryController {
     public ResponseEntity<PageResponse<SalaryPaymentResponse>> list(
             @AuthenticationPrincipal AuthenticatedUser u,
             @RequestParam(required = false) UUID personnelId,
-            @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "10") int size) {
+            @RequestParam(defaultValue = "0") @Min(0) int page,
+            @RequestParam(defaultValue = "10") @Min(1) @Max(MAX_PAGE_SIZE) int size) {
 
         UUID filter = personnelId;
         if (!u.isMasterOrAdmin()) {
@@ -81,7 +89,7 @@ public class SalaryController {
         }
         return ResponseEntity.ok(PageResponse.of(salaryService.list(
                 u.farmId(), filter,
-                PageRequest.of(Math.max(page, 0), Math.min(size, 10),
+                PageRequest.of(safePage(page), safeSize(size),
                         Sort.by(Sort.Direction.DESC, "paymentDate")))));
     }
 
@@ -124,9 +132,10 @@ public class SalaryController {
         byte[] pdf = salaryService.getReceiptPdf(id, u.farmId());
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_PDF);
+        String filename = "salary_receipt_" + id + ".pdf";
         headers.setContentDisposition(preview
-                ? ContentDisposition.inline().filename("salary_receipt.pdf").build()
-                : ContentDisposition.attachment().filename("salary_receipt.pdf").build());
+                ? ContentDisposition.inline().filename(filename).build()
+                : ContentDisposition.attachment().filename(filename).build());
         headers.setCacheControl("no-store, must-revalidate");
         return new ResponseEntity<>(pdf, headers, HttpStatus.OK);
     }
@@ -136,11 +145,11 @@ public class SalaryController {
     public ResponseEntity<PageResponse<StagedSalaryResponse>> listStaging(
             @AuthenticationPrincipal AuthenticatedUser u,
             @RequestParam(required = false) String status,
-            @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "10") int size) {
+            @RequestParam(defaultValue = "0") @Min(0) int page,
+            @RequestParam(defaultValue = "10") @Min(1) @Max(MAX_PAGE_SIZE) int size) {
         return ResponseEntity.ok(PageResponse.of(salaryService.listStaging(
                 u.farmId(), status,
-                PageRequest.of(Math.max(page, 0), Math.min(size, 10),
+                PageRequest.of(safePage(page), safeSize(size),
                         Sort.by(Sort.Direction.DESC, "submittedAt")))));
     }
 

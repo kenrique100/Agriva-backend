@@ -4,8 +4,10 @@ import com.agriva.TestcontainersConfiguration;
 import com.agriva.farming.repository.FarmRepository;
 import com.agriva.fishery.model.dto.request.PondRequest;
 import com.agriva.fishery.model.dto.request.TreatmentRequest;
+import com.agriva.fishery.model.dto.request.VoidTreatmentRequest;
 import com.agriva.fishery.model.dto.response.PondResponse;
 import com.agriva.fishery.model.dto.response.TreatmentResponse;
+import com.agriva.fishery.model.enums.PondType;
 import com.agriva.fishery.repository.PondRepository;
 import com.agriva.fishery.repository.PondStockRepository;
 import com.agriva.fishery.repository.TreatmentRepository;
@@ -75,11 +77,13 @@ class FisheryTreatmentIT {
         reg.setUserAgreement(true);
         AuthResponse m = authService.registerMaster(reg);
         farmId = m.getFarmId();
-        userId = authRepository.findByEmail("treat@test.local").orElseThrow().getId();
+        userId = authRepository.findByEmail("treated@test.local")
+                .or(() -> authRepository.findByEmail("treat@test.local"))
+                .orElseThrow().getId();
     }
 
     @Test
-    void record_lists_and_deletes() {
+    void record_lists_and_voids() {
         PondResponse pond = createPond("Pond T1");
 
         TreatmentRequest req = new TreatmentRequest();
@@ -97,13 +101,23 @@ class FisheryTreatmentIT {
         assertThat(created.getDosageUnit()).isEqualTo("mg/L");
         assertThat(created.getWithdrawalDays()).isEqualTo(14);
         assertThat(created.getAdministeredByUserId()).isEqualTo(userId);
+        assertThat(created.isVoided()).isFalse();
 
         var page = treatmentService.listForPond(pond.getId(), farmId, PageRequest.of(0, 20));
         assertThat(page.getTotalElements()).isEqualTo(1);
 
-        treatmentService.delete(pond.getId(), created.getId(), farmId);
-        assertThat(treatmentService.listForPond(pond.getId(), farmId,
-                PageRequest.of(0, 20)).getTotalElements()).isZero();
+        VoidTreatmentRequest voidReq = new VoidTreatmentRequest();
+        voidReq.setReason("Recorded in error");
+        TreatmentResponse voided = treatmentService.voidTreatment(
+                pond.getId(), created.getId(), voidReq, farmId, userId);
+
+        assertThat(voided.isVoided()).isTrue();
+        assertThat(voided.getVoidReason()).isEqualTo("Recorded in error");
+
+        // Voided records are retained for audit — list still returns the row
+        var afterVoid = treatmentService.listForPond(pond.getId(), farmId, PageRequest.of(0, 20));
+        assertThat(afterVoid.getTotalElements()).isEqualTo(1);
+        assertThat(afterVoid.getContent().get(0).isVoided()).isTrue();
     }
 
     @Test
@@ -119,7 +133,7 @@ class FisheryTreatmentIT {
     }
 
     @Test
-    void delete_wrongPond_throws() {
+    void void_wrongPond_throws() {
         PondResponse a = createPond("Pond A");
         PondResponse b = createPond("Pond B");
 
@@ -130,13 +144,20 @@ class FisheryTreatmentIT {
         req.setAdministeredAt(LocalDate.now());
         TreatmentResponse created = treatmentService.record(a.getId(), req, farmId, userId);
 
-        assertThatThrownBy(() -> treatmentService.delete(b.getId(), created.getId(), farmId))
+        VoidTreatmentRequest voidReq = new VoidTreatmentRequest();
+        voidReq.setReason("Wrong pond test");
+
+        assertThatThrownBy(() -> treatmentService.voidTreatment(
+                b.getId(), created.getId(), voidReq, farmId, userId))
                 .isInstanceOf(ResourceNotFoundException.class);
     }
 
     private PondResponse createPond(String name) {
         PondRequest r = new PondRequest();
         r.setName(name);
+        r.setPondType(PondType.EARTHEN);
+        r.setSurfaceAreaM2(new BigDecimal("100.00"));
+        r.setDepthM(new BigDecimal("1.20"));
         return pondService.createPond(r, farmId, userId);
     }
 }

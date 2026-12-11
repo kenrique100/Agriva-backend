@@ -3,11 +3,6 @@ package com.agriva.shared.kafka;
 import com.agriva.shared.exception.KafkaUnavailableException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
-/**
- * Base class for domain producers. The payload is handed to
- * {@link KafkaPublishService} <strong>as-is</strong>; the KafkaTemplate's
- * configured {@code JsonSerializer} performs the single JSON encode.
- */
 public abstract class BaseKafkaProducer<T> {
 
     protected final KafkaPublishService publishService;

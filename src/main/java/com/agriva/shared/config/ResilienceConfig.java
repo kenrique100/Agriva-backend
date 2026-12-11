@@ -9,12 +9,6 @@ import org.springframework.context.annotation.Configuration;
 
 import java.time.Duration;
 
-/**
- * Circuit breakers protect the API from cascading failure when Kafka or the
- * HIBP password-check service is degraded. Config values come from
- * application.properties under `resilience.*`; the registries here
- * simply expose them as beans for @CircuitBreaker to find.
- */
 @Configuration
 public class ResilienceConfig {
 

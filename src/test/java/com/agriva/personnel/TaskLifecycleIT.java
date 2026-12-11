@@ -126,7 +126,7 @@ class TaskLifecycleIT {
         assertThat(t.getStatus()).isEqualTo(TaskStatus.PENDING);
         assertThat(t.getPersonnelId()).isEqualTo(personnelId);
 
-        TaskResponse started = taskService.action(t.getId(), farmId, workerUserId, false, "START");
+        TaskResponse started = taskService.action(t.getId(), farmId, workerUserId, false, false, "START");
         assertThat(started.getStatus()).isEqualTo(TaskStatus.IN_PROGRESS);
         assertThat(started.getStartTime()).isNotNull();
         assertThat(started.getLastResumeTime()).isNotNull();
@@ -135,19 +135,19 @@ class TaskLifecycleIT {
         raw.setLastResumeTime(LocalDateTime.now().minusHours(2));
         taskRepository.save(raw);
 
-        TaskResponse stopped = taskService.action(t.getId(), farmId, workerUserId, false, "STOP");
+        TaskResponse stopped = taskService.action(t.getId(), farmId, workerUserId, false, false, "STOP");
         assertThat(stopped.getStatus()).isEqualTo(TaskStatus.STOPPED);
         assertThat(stopped.getActualHours()).isBetween(1.9, 2.1);
         assertThat(stopped.getTotalWorkedMinutes()).isBetween(114L, 126L);
 
-        TaskResponse continued = taskService.action(t.getId(), farmId, workerUserId, false, "CONTINUE");
+        TaskResponse continued = taskService.action(t.getId(), farmId, workerUserId, false, false, "CONTINUE");
         assertThat(continued.getStatus()).isEqualTo(TaskStatus.IN_PROGRESS);
 
         Task raw2 = taskRepository.findById(t.getId()).orElseThrow();
         raw2.setLastResumeTime(LocalDateTime.now().minusHours(1));
         taskRepository.save(raw2);
 
-        TaskResponse submitted = taskService.action(t.getId(), farmId, workerUserId, false, "SUBMIT");
+        TaskResponse submitted = taskService.action(t.getId(), farmId, workerUserId, false, false, "SUBMIT");
         assertThat(submitted.getStatus()).isEqualTo(TaskStatus.SUBMITTED);
         assertThat(submitted.getIsSubmitted()).isTrue();
         assertThat(submitted.getActualHours()).isBetween(2.9, 3.1);
@@ -166,8 +166,8 @@ class TaskLifecycleIT {
     @Test
     void validateRejects_marksCancelled() {
         TaskResponse t = createTask();
-        taskService.action(t.getId(), farmId, workerUserId, false, "START");
-        taskService.action(t.getId(), farmId, workerUserId, false, "SUBMIT");
+        taskService.action(t.getId(), farmId, workerUserId, false, false, "START");
+        taskService.action(t.getId(), farmId, workerUserId, false, false, "SUBMIT");
 
         TaskResponse rejected = taskService.validate(t.getId(), farmId, masterUserId, false);
         assertThat(rejected.getStatus()).isEqualTo(TaskStatus.CANCELLED);
@@ -185,9 +185,9 @@ class TaskLifecycleIT {
     @Test
     void startOnlyFromPending() {
         TaskResponse t = createTask();
-        taskService.action(t.getId(), farmId, workerUserId, false, "START");
+        taskService.action(t.getId(), farmId, workerUserId, false, false, "START");
         assertThatThrownBy(() ->
-                taskService.action(t.getId(), farmId, workerUserId, false, "START"))
+                taskService.action(t.getId(), farmId, workerUserId, false, false, "START"))
                 .isInstanceOf(InvalidTaskStateException.class)
                 .hasMessageContaining("PENDING");
     }
@@ -211,15 +211,29 @@ class TaskLifecycleIT {
                 .orElseThrow().getId();
 
         assertThatThrownBy(() ->
-                taskService.action(t.getId(), farmId, otherUserId, false, "START"))
+                taskService.action(t.getId(), farmId, otherUserId, false, false, "START"))
                 .isInstanceOf(PersonnelAccessDeniedException.class);
     }
 
     @Test
     void master_canActOnAnyFarmTask() {
         TaskResponse t = createTask();
-        TaskResponse started = taskService.action(t.getId(), farmId, masterUserId, true, "START");
+        TaskResponse started = taskService.action(t.getId(), farmId, masterUserId, true, false, "START");
         assertThat(started.getStatus()).isEqualTo(TaskStatus.IN_PROGRESS);
+    }
+
+    @Test
+    void admin_cannotCancel_masterCan() {
+        TaskResponse t = createTask();
+        taskService.action(t.getId(), farmId, workerUserId, false, false, "START");
+
+        assertThatThrownBy(() ->
+                taskService.action(t.getId(), farmId, workerUserId, false, true, "CANCEL"))
+                .isInstanceOf(PersonnelAccessDeniedException.class);
+
+        TaskResponse cancelled = taskService.action(t.getId(), farmId, masterUserId, true, false, "CANCEL");
+        assertThat(cancelled.getStatus()).isEqualTo(TaskStatus.CANCELLED);
+        assertThat(taskRepository.findById(t.getId())).isEmpty();
     }
 
     private TaskResponse createTask() {

@@ -11,7 +11,8 @@ import java.util.UUID;
 
 @Entity
 @Table(name = "crop_activities")
-@Data
+@Getter
+@Setter
 @Builder
 @NoArgsConstructor
 @AllArgsConstructor

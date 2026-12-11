@@ -48,6 +48,7 @@ public class IncomeExcelParser extends AbstractExcelBatchParser<IncomeRequest> {
             try {
                 req.setSourceId(UUID.fromString(sourceIdStr));
             } catch (IllegalArgumentException e) {
+                throw new IllegalArgumentException("Invalid sourceId: " + sourceIdStr);
             }
         }
         req.setCustomerName(ExcelCellReader.readString(getCell(row, colMap, "customername")));

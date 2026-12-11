@@ -2,11 +2,6 @@ package com.agriva.shared.security;
 
 import java.util.UUID;
 
-/**
- * Principal stored in the SecurityContext by JwtAuthFilter.
- * Controllers receive this via @AuthenticationPrincipal so they never
- * need to parse or validate the JWT again (fixes S7).
- */
 public record AuthenticatedUser(
         UUID userId,
         UUID farmId,

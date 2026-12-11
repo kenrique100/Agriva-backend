@@ -21,7 +21,6 @@ import java.util.UUID;
 @Repository
 public interface InvestmentRepository extends JpaRepository<Investment, UUID> {
 
-    // Live reads
     @Query("SELECT i FROM Investment i WHERE i.farmId = :farmId AND i.deletedAt IS NULL")
     Page<Investment> findByFarmIdLive(@Param("farmId") UUID farmId, Pageable p);
 
@@ -30,17 +29,13 @@ public interface InvestmentRepository extends JpaRepository<Investment, UUID> {
     Optional<Investment> findByIdAndFarmIdLive(@Param("id") UUID id,
                                                @Param("farmId") UUID farmId);
 
-    @Query("SELECT i FROM Investment i WHERE i.transactionId = :txId AND i.deletedAt IS NULL")
-    List<Investment> findByTransactionIdLive(@Param("txId") UUID txId);
-
     @Query("SELECT i FROM Investment i WHERE i.transactionId IN :ids AND i.deletedAt IS NULL")
     List<Investment> findByTransactionIdInLive(@Param("ids") Collection<UUID> ids);
 
-    // Counts
     long countByFarmId(UUID farmId);
+
     long countByFarmIdAndCreatedByUserId(UUID farmId, UUID userId);
 
-    // Aggregates
     @Query("SELECT SUM(i.amount) FROM Investment i WHERE i.farmId = :farmId AND i.deletedAt IS NULL")
     BigDecimal sumAmountByFarmId(@Param("farmId") UUID farmId);
 
@@ -54,16 +49,6 @@ public interface InvestmentRepository extends JpaRepository<Investment, UUID> {
     List<Object[]> sumAmountGroupedByCurrencyAndCreatedByUserId(
             @Param("farmId") UUID farmId, @Param("userId") UUID userId);
 
-    @Query("SELECT i.createdByUserId, COUNT(i) FROM Investment i " +
-            "WHERE i.farmId = :farmId AND i.deletedAt IS NULL AND i.createdByUserId IS NOT NULL " +
-            "GROUP BY i.createdByUserId")
-    List<Object[]> countByFarmIdGroupedByCreator(@Param("farmId") UUID farmId);
-
-    @Query("SELECT i.createdByUserId, SUM(i.amount) FROM Investment i " +
-            "WHERE i.farmId = :farmId AND i.deletedAt IS NULL AND i.createdByUserId IS NOT NULL " +
-            "GROUP BY i.createdByUserId")
-    List<Object[]> sumGroupedByCreator(@Param("farmId") UUID farmId);
-
     @Query("SELECT e.investmentId, SUM(e.amountPaid) FROM Expense e " +
             "WHERE e.investmentId IN :ids AND e.deletedAt IS NULL GROUP BY e.investmentId")
     List<Object[]> sumExpensesByInvestmentIdIn(@Param("ids") Collection<UUID> ids);
@@ -73,7 +58,6 @@ public interface InvestmentRepository extends JpaRepository<Investment, UUID> {
         return v == null ? BigDecimal.ZERO : v;
     }
 
-    // Active investment lookups
     @Query("SELECT i FROM Investment i WHERE i.farmId = :farmId " +
             "AND i.active = true AND i.deletedAt IS NULL")
     Optional<Investment> findFirstByFarmIdAndActiveTrue(@Param("farmId") UUID farmId);
@@ -83,7 +67,6 @@ public interface InvestmentRepository extends JpaRepository<Investment, UUID> {
             "AND i.active = true AND i.deletedAt IS NULL")
     Optional<Investment> findActiveForUpdate(@Param("farmId") UUID farmId);
 
-    // ---- Expense-sum lookups for one investment ----
     @Query("SELECT SUM(e.amountPaid) FROM Expense e " +
             "WHERE e.investmentId = :investmentId AND e.deletedAt IS NULL")
     BigDecimal sumExpensesByInvestmentId(@Param("investmentId") UUID investmentId);
@@ -106,8 +89,16 @@ public interface InvestmentRepository extends JpaRepository<Investment, UUID> {
     }
 
     @Modifying
-    @Query("UPDATE Investment i SET i.deletedAt = :now " +
+    @Query("UPDATE Investment i SET i.deletedAt = :now, i.active = false, i.activatedAt = null " +
             "WHERE i.farmId = :farmId AND i.deletedAt IS NULL")
     int softDeleteByFarmId(@Param("farmId") UUID farmId,
                            @Param("now") LocalDateTime now);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT i FROM Investment i WHERE i.id = :id AND i.deletedAt IS NULL")
+    Optional<Investment> findByIdForUpdate(@Param("id") UUID id);
+
+    @Query("SELECT i.transactionId, SUM(i.amount) FROM Investment i " +
+            "WHERE i.transactionId IN :txIds AND i.deletedAt IS NULL GROUP BY i.transactionId")
+    List<Object[]> sumAmountByTransactionIdIn(@Param("txIds") Collection<UUID> txIds);
 }

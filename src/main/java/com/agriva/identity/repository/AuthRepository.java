@@ -46,9 +46,6 @@ public interface AuthRepository extends JpaRepository<User, UUID> {
     boolean existsByEmailLive(@Param("email") String email);
 
     Optional<User> findByEmail(String email);
-    Optional<User> findByUsername(String username);
-    boolean existsByEmail(String email);
-    boolean existsByFarmIdAndRole(UUID farmId, String role);
-    List<User> findByFarmId(UUID farmId);
+
     List<User> findByRole(String role);
 }

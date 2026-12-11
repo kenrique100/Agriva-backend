@@ -162,6 +162,13 @@ public class GlobalExceptionHandler {
         return build(HttpStatus.CONFLICT, ex.getMessage(), r);
     }
 
+    @ExceptionHandler(InvestmentCurrencyMismatchException.class)
+    public ResponseEntity<ErrorResponse> handleInvestmentCurrencyMismatch(
+            InvestmentCurrencyMismatchException ex, WebRequest r) {
+        log.warn("Investment currency mismatch: {}", ex.getMessage());
+        return build(HttpStatus.CONFLICT, ex.getMessage(), r);
+    }
+
     @ExceptionHandler(InsufficientBalanceException.class)
     public ResponseEntity<ErrorResponse> handleInsufficientBalance(InsufficientBalanceException ex, WebRequest r) {
         return build(HttpStatus.BAD_REQUEST, ex.getMessage(), r);
@@ -285,11 +292,6 @@ public class GlobalExceptionHandler {
         return build(HttpStatus.NOT_IMPLEMENTED, ex.getMessage(), r);
     }
 
-    /**
-     * Handles requests that reached Spring MVC but matched no controller.
-     * Without this, {@link NoResourceFoundException} falls into
-     * {@link #handleGeneric} and gets mis-reported as a 500.
-     */
     @ExceptionHandler({NoResourceFoundException.class, NoHandlerFoundException.class})
     public ResponseEntity<ErrorResponse> handleNoHandler(
             Exception ex, WebRequest r, HttpServletRequest request) {

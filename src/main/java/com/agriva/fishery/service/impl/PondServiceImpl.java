@@ -15,9 +15,9 @@ import com.agriva.fishery.repository.PondRepository;
 import com.agriva.fishery.repository.PondStockRepository;
 import com.agriva.fishery.service.PondService;
 import com.agriva.fishery.service.PondStockService;
+import com.agriva.fishery.util.PondLoader;
 import com.agriva.shared.exception.BusinessException;
 import com.agriva.shared.exception.OptimisticLockException;
-import com.agriva.shared.exception.PondNotFoundException;
 import com.agriva.shared.exception.StockNotEmptyException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -99,7 +99,7 @@ public class PondServiceImpl implements PondService {
     @Override
     @Transactional(readOnly = true)
     public PondResponse getPond(UUID id, UUID farmId) {
-        Pond pond = loadPond(id, farmId);
+        Pond pond = PondLoader.load(pondRepository, id, farmId);
         List<PondStock> stocks = pondStockRepository.findByPondId(id);
         return mapper.toResponse(pond, mapper.toStockSummary(stocks));
     }
@@ -107,7 +107,7 @@ public class PondServiceImpl implements PondService {
     @Override
     @Transactional
     public PondResponse updatePond(UUID id, PondRequest request, UUID farmId) {
-        Pond pond = loadPond(id, farmId);
+        Pond pond = PondLoader.load(pondRepository, id, farmId);
 
         if (request.getExpectedVersion() != null
                 && !request.getExpectedVersion().equals(pond.getVersion())) {
@@ -136,7 +136,7 @@ public class PondServiceImpl implements PondService {
     @Override
     @Transactional
     public void deletePond(UUID id, UUID farmId) {
-        Pond pond = loadPond(id, farmId);
+        Pond pond = PondLoader.load(pondRepository, id, farmId);
 
         List<PondStock> stocks = pondStockRepository.findByPondId(id);
         long remaining = stocks.stream()
@@ -155,7 +155,7 @@ public class PondServiceImpl implements PondService {
     @Override
     @Transactional
     public PondResponse setStatus(UUID id, PondStatusRequest request, UUID farmId) {
-        Pond pond = loadPond(id, farmId);
+        Pond pond = PondLoader.load(pondRepository, id, farmId);
         boolean targetActive = Boolean.TRUE.equals(request.getActive());
         if (!targetActive) {
             if (request.getReason() == null || request.getReason().trim().length() < 4) {
@@ -183,7 +183,7 @@ public class PondServiceImpl implements PondService {
     @Override
     @Transactional(readOnly = true)
     public List<PondStockResponse> getStock(UUID pondId, UUID farmId) {
-        loadPond(pondId, farmId);
+        PondLoader.load(pondRepository, pondId, farmId);
         return pondStockRepository.findByPondId(pondId).stream()
                 .map(mapper::toStockResponse)
                 .collect(Collectors.toList());
@@ -220,10 +220,5 @@ public class PondServiceImpl implements PondService {
                 .mortalityLast30Days(mortalityLast30Days)
                 .averageWeightG(averageWeightG)
                 .build();
-    }
-
-    private Pond loadPond(UUID id, UUID farmId) {
-        return pondRepository.findByIdAndFarmIdLive(id, farmId)
-                .orElseThrow(() -> new PondNotFoundException("Pond not found with ID: " + id));
     }
 }

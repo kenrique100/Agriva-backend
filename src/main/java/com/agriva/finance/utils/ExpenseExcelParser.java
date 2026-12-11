@@ -48,6 +48,7 @@ public class ExpenseExcelParser extends AbstractExcelBatchParser<ExpenseRequest>
             try {
                 req.setSourceId(UUID.fromString(sourceIdStr));
             } catch (IllegalArgumentException e) {
+                throw new IllegalArgumentException("Invalid sourceId: " + sourceIdStr);
             }
         }
         req.setSupplier(ExcelCellReader.readString(getCell(row, colMap, "supplier")));

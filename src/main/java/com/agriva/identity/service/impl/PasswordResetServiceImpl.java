@@ -1,18 +1,19 @@
 package com.agriva.identity.service.impl;
 
-import com.agriva.shared.exception.InvalidTokenException;
 import com.agriva.identity.models.entity.User;
 import com.agriva.identity.repository.AuthRepository;
+import com.agriva.identity.service.PasswordResetService;
 import com.agriva.identity.service.RefreshTokenService;
 import com.agriva.identity.service.TokenBlacklistService;
-import com.agriva.notification.EmailService;
-import com.agriva.identity.service.PasswordResetService;
 import com.agriva.identity.utils.PasswordValidator;
+import com.agriva.notification.EmailService;
+import com.agriva.shared.exception.InvalidTokenException;
 import com.agriva.shared.security.JwtUtil;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -20,6 +21,8 @@ import org.springframework.transaction.annotation.Transactional;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.util.Base64;
+import java.util.Collections;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -29,12 +32,16 @@ import java.util.UUID;
 public class PasswordResetServiceImpl implements PasswordResetService {
 
     private static final Duration TOKEN_TTL = Duration.ofMinutes(15);
-    private static final String KEY_PREFIX  = "agriva:pwd-reset:";
-    private static final String REQ_PREFIX  = "agriva:pwd-reset-req:";
+    private static final String KEY_PREFIX = "agriva:pwd-reset:";
+    private static final String REQ_PREFIX = "agriva:pwd-reset-req:";
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final int TOKEN_BYTES = 48;
 
-    /** Per-email rate limit to complement the per-IP limit in the filter. */
+    private static final DefaultRedisScript<String> CONSUME_SCRIPT = new DefaultRedisScript<>(
+            "local value = redis.call('GET', KEYS[1]) " +
+                    "if value then redis.call('DEL', KEYS[1]) return value else return false end",
+            String.class);
+
     @Value("${agriva.rate-limit.forgot-password-per-hour-per-email:3}")
     private int forgotPerHourPerEmail;
 
@@ -49,7 +56,7 @@ public class PasswordResetServiceImpl implements PasswordResetService {
 
     @Override
     public String initiateReset(String email) {
-        String reqKey = REQ_PREFIX + email.toLowerCase();
+        String reqKey = REQ_PREFIX + email.toLowerCase(Locale.ROOT);
         try {
             Long n = redisTemplate.opsForValue().increment(reqKey);
             if (n != null && n == 1L) redisTemplate.expire(reqKey, Duration.ofHours(1));
@@ -80,8 +87,8 @@ public class PasswordResetServiceImpl implements PasswordResetService {
     @Override
     @Transactional
     public void resetPassword(String token, String newPassword) {
-        String key = KEY_PREFIX + token;
-        String userIdStr = redisTemplate.opsForValue().get(key);
+        String userIdStr = redisTemplate.execute(CONSUME_SCRIPT,
+                Collections.singletonList(KEY_PREFIX + token));
         if (userIdStr == null) {
             log.warn("Invalid or expired password reset token used");
             throw new InvalidTokenException("Reset token is invalid or has expired");
@@ -91,7 +98,6 @@ public class PasswordResetServiceImpl implements PasswordResetService {
         try {
             userId = UUID.fromString(userIdStr);
         } catch (IllegalArgumentException e) {
-            redisTemplate.delete(key);
             throw new InvalidTokenException("Reset token is invalid or has expired");
         }
 
@@ -107,7 +113,6 @@ public class PasswordResetServiceImpl implements PasswordResetService {
 
         user.setPassword(passwordEncoder.encode(newPassword));
         authRepository.save(user);
-        redisTemplate.delete(key);
 
         tokenBlacklistService.blacklistAllForUser(userId, jwtUtil.getAccessTtlSeconds());
         refreshTokenService.revokeAllForUser(userId);

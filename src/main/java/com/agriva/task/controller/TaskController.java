@@ -15,6 +15,8 @@ import com.agriva.task.model.dto.response.StagedTaskResponse;
 import com.agriva.task.model.dto.response.TaskBulkUploadResponse;
 import com.agriva.task.model.dto.response.TaskResponse;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
@@ -23,6 +25,7 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -32,6 +35,7 @@ import java.util.UUID;
 @RestController
 @RequestMapping("/api/v1/tasks")
 @RequiredArgsConstructor
+@Validated
 public class TaskController {
 
     private static final int MAX_PAGE_SIZE = 500;
@@ -50,7 +54,6 @@ public class TaskController {
     }
 
     @PostMapping
-    @ResponseStatus(HttpStatus.CREATED)
     @PreAuthorize("hasAnyRole('MASTER','ADMIN')")
     public ResponseEntity<TaskResponse> create(
             @AuthenticationPrincipal AuthenticatedUser u,
@@ -60,7 +63,6 @@ public class TaskController {
     }
 
     @PostMapping(value = "/bulk", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    @ResponseStatus(HttpStatus.ACCEPTED)
     @PreAuthorize("hasAnyRole('MASTER','ADMIN')")
     public ResponseEntity<TaskBulkUploadResponse> bulkUpload(
             @AuthenticationPrincipal AuthenticatedUser u,
@@ -74,8 +76,8 @@ public class TaskController {
             @AuthenticationPrincipal AuthenticatedUser u,
             @RequestParam(required = false) UUID personnelId,
             @RequestParam(required = false) String status,
-            @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "10") int size) {
+            @RequestParam(defaultValue = "0") @Min(0) int page,
+            @RequestParam(defaultValue = "10") @Min(1) @Max(MAX_PAGE_SIZE) int size) {
 
         UUID filter = personnelId;
         if (!u.isMasterOrAdmin()) {
@@ -108,7 +110,7 @@ public class TaskController {
             @PathVariable UUID id,
             @Valid @RequestBody TaskActionRequest request) {
         return ResponseEntity.ok(taskService.action(
-                id, u.farmId(), u.userId(), u.isMasterOrAdmin(), request.getAction()));
+                id, u.farmId(), u.userId(), u.isMaster(), u.isAdmin(), request.getAction()));
     }
 
     @PostMapping("/{id}/validate")
@@ -158,8 +160,8 @@ public class TaskController {
     public ResponseEntity<PageResponse<StagedTaskResponse>> listStaging(
             @AuthenticationPrincipal AuthenticatedUser u,
             @RequestParam(required = false) String status,
-            @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "10") int size) {
+            @RequestParam(defaultValue = "0") @Min(0) int page,
+            @RequestParam(defaultValue = "10") @Min(1) @Max(MAX_PAGE_SIZE) int size) {
         return ResponseEntity.ok(PageResponse.of(taskService.listStaging(
                 u.farmId(), status,
                 PageRequest.of(safePage(page), safeSize(size),

@@ -25,8 +25,9 @@ import java.util.UUID;
                         columnNames = {"farm_id", "national_id"})
         }
 )
-@Data
-@EqualsAndHashCode(callSuper = true, exclude = "statusHistory")
+@Getter
+@Setter
+@EqualsAndHashCode(onlyExplicitlyIncluded = true, callSuper = false)
 @ToString(exclude = "statusHistory")
 @Builder
 @NoArgsConstructor
@@ -35,6 +36,7 @@ public class Personnel extends AuditableEntity {
 
     @Id
     @GeneratedValue(strategy = GenerationType.UUID)
+    @EqualsAndHashCode.Include
     private UUID id;
 
     @Column(name = "farm_id", nullable = false)

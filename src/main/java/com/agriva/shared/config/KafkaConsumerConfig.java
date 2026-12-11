@@ -15,10 +15,12 @@ import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.errors.SerializationException;
 import org.apache.kafka.common.serialization.StringDeserializer;
 import org.apache.kafka.common.serialization.StringSerializer;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.kafka.KafkaConnectionDetails;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Primary;
 import org.springframework.kafka.config.ConcurrentKafkaListenerContainerFactory;
 import org.springframework.kafka.core.*;
 import org.springframework.kafka.listener.DeadLetterPublishingRecoverer;
@@ -30,7 +32,6 @@ import org.springframework.kafka.support.serializer.JsonSerializer;
 import org.springframework.util.backoff.FixedBackOff;
 
 import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
 
 @Configuration
@@ -46,29 +47,45 @@ public class KafkaConsumerConfig {
         this.kafkaConnectionDetails = kafkaConnectionDetails;
     }
 
-    @Bean("dlqProducerFactory")
-    public ProducerFactory<String, Object> dlqProducerFactory() {
+    /** Properties shared by the main and DLQ producers (identical today, kept separate for evolution). */
+    private Map<String, Object> producerProps() {
         Map<String, Object> props = new HashMap<>();
-        List<String> bootstrap = kafkaConnectionDetails.getBootstrapServers();
-        props.put(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrap);
+        props.put(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG,
+                kafkaConnectionDetails.getBootstrapServers());
         props.put(ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, StringSerializer.class);
         props.put(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, JsonSerializer.class);
         props.put(ProducerConfig.ACKS_CONFIG, "all");
         props.put(ProducerConfig.ENABLE_IDEMPOTENCE_CONFIG, true);
-        return new DefaultKafkaProducerFactory<>(props);
+        return props;
+    }
+
+    @Bean
+    @Primary
+    public ProducerFactory<String, Object> mainProducerFactory() {
+        return new DefaultKafkaProducerFactory<>(producerProps());
+    }
+
+    @Bean("dlqProducerFactory")
+    public ProducerFactory<String, Object> dlqProducerFactory() {
+        return new DefaultKafkaProducerFactory<>(producerProps());
+    }
+
+    @Bean
+    @Primary
+    public KafkaTemplate<String, Object> mainKafkaTemplate(
+            @Qualifier("mainProducerFactory") ProducerFactory<String, Object> mainProducerFactory) {
+        return new KafkaTemplate<>(mainProducerFactory);
     }
 
     @Bean("dlqKafkaTemplate")
     public KafkaTemplate<String, Object> dlqKafkaTemplate(
-            @org.springframework.beans.factory.annotation.Qualifier("dlqProducerFactory")
-            ProducerFactory<String, Object> dlqProducerFactory) {
+            @Qualifier("dlqProducerFactory") ProducerFactory<String, Object> dlqProducerFactory) {
         return new KafkaTemplate<>(dlqProducerFactory);
     }
 
     @Bean
     public DefaultErrorHandler kafkaErrorHandler(
-            @org.springframework.beans.factory.annotation.Qualifier("dlqKafkaTemplate")
-            KafkaTemplate<String, Object> dlqKafkaTemplate) {
+            @Qualifier("dlqKafkaTemplate") KafkaTemplate<String, Object> dlqKafkaTemplate) {
         DeadLetterPublishingRecoverer recoverer = new DeadLetterPublishingRecoverer(
                 dlqKafkaTemplate,
                 (consumerRecord, ex) -> new TopicPartition(consumerRecord.topic() + ".dlq", -1));
@@ -80,7 +97,6 @@ public class KafkaConsumerConfig {
         return handler;
     }
 
-    // ---------------- existing factories ----------------
     @Bean public ConcurrentKafkaListenerContainerFactory<String, IncomeSubmissionEvent>
     incomeKafkaListenerContainerFactory(DefaultErrorHandler handler) {
         var f = new ConcurrentKafkaListenerContainerFactory<String, IncomeSubmissionEvent>();
@@ -112,7 +128,6 @@ public class KafkaConsumerConfig {
         f.setCommonErrorHandler(handler); return f;
     }
 
-    // ---------------- DR-6 feeding factories ----------------
     @Bean public ConcurrentKafkaListenerContainerFactory<String, FeedIngredientSubmissionEvent>
     feedIngredientKafkaListenerContainerFactory(DefaultErrorHandler handler) {
         var f = new ConcurrentKafkaListenerContainerFactory<String, FeedIngredientSubmissionEvent>();
@@ -138,7 +153,6 @@ public class KafkaConsumerConfig {
         f.setCommonErrorHandler(handler); return f;
     }
 
-    // ---------------- consumer factories ----------------
     @Bean public ConsumerFactory<String, IncomeSubmissionEvent> incomeConsumerFactory() {
         Map<String, Object> props = baseProps("agriva-income-staging-consumer");
         props.put(JsonDeserializer.VALUE_DEFAULT_TYPE, IncomeSubmissionEvent.class.getName());

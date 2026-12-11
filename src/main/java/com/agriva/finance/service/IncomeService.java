@@ -26,10 +26,6 @@ public interface IncomeService {
 
     BatchStatusResponse bulkStatus(UUID batchId, UUID farmId);
 
-    Page<IncomeResponse> listIncome(UUID farmId, Pageable pageable);
-
-    CursorPageResponse<IncomeResponse> listIncomeByCursor(UUID farmId, String cursor, int size);
-
     IncomeResponse getIncome(UUID id, UUID farmId);
 
     IncomeResponse updateIncome(UUID id, IncomeRequest request, UUID farmId);

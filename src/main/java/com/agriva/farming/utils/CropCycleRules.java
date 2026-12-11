@@ -23,6 +23,10 @@ public final class CropCycleRules {
 
     private CropCycleRules() {}
 
+    public static CropCycleStatus initialStatus() {
+        return CropCycleStatus.PLANNED;
+    }
+
     public static LocalDate expectedHarvestFor(Crop crop, LocalDate plantingDate) {
         int days = crop.getExpectedDaysToHarvest() != null
                 ? crop.getExpectedDaysToHarvest()
@@ -38,7 +42,7 @@ public final class CropCycleRules {
     public static void requireAllowed(CropCycleStatus from, CropCycleStatus to) {
         if (!isAllowed(from, to)) {
             throw new BusinessException(
-                    "Illegal crop-cycle status transition: " + from + " \u2192 " + to);
+                    "Illegal crop-cycle status transition: " + from + " → " + to);
         }
     }
 }

@@ -1,15 +1,23 @@
 package com.agriva.farming.repository;
+
 import com.agriva.farming.model.entity.Field;
-import org.springframework.data.jpa.repository.*;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
-import java.util.*;
+
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
 
 @Repository
 public interface FieldRepository extends JpaRepository<Field, UUID> {
+
     List<Field> findByFarmId(UUID farmId);
+
     Optional<Field> findByIdAndFarmId(UUID id, UUID farmId);
-    Optional<Field> findByFarmIdAndName(UUID farmId, String name);
+
     boolean existsByFarmIdAndName(UUID farmId, String name);
 
     @Modifying

@@ -18,19 +18,6 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
-/**
- * Bridges Poultry into the Feeding hub's consumption flow.
- * <p>
- * Headcount aggregates all ACTIVE batches in the house. Display name is
- * {@code "<House> – <Species1>, <Species2>"} with species ordered by current
- * headcount descending, mirroring {@code FisheryFeedAdapter}. Stage is the
- * dominant stage across active batches (weighted by current headcount).
- * <p>
- * {@code resolveConsumerIdByDisplayName} accepts either the full formatted
- * string or the bare house name, so the Excel template works with minimal
- * typing. When the poultry feature flag is disabled, this bean does not exist
- * and feeding returns {@code 422 Consumer type POULTRY is not registered}.
- */
 @Component
 @RequiredArgsConstructor
 @Slf4j

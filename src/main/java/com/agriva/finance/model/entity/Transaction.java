@@ -10,8 +10,8 @@ import java.util.UUID;
 
 @Entity
 @Table(name = "transactions")
-@Data
-@EqualsAndHashCode(callSuper = true)
+@Getter
+@Setter
 @Builder
 @NoArgsConstructor
 @AllArgsConstructor
@@ -44,4 +44,28 @@ public class Transaction extends AuditableEntity {
     @Version
     @Column(nullable = false)
     private Long version;
+
+    public void markPosted() {
+        this.status = TransactionStatus.POSTED;
+    }
+
+    public void voidTransaction() {
+        this.status = TransactionStatus.VOID;
+    }
+
+    public void markDeleted(LocalDateTime now) {
+        setDeletedAt(now);
+    }
+
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) return true;
+        if (!(o instanceof Transaction other)) return false;
+        return id != null && id.equals(other.id);
+    }
+
+    @Override
+    public int hashCode() {
+        return getClass().hashCode();
+    }
 }

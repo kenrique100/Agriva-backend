@@ -4,13 +4,14 @@ import com.agriva.finance.model.dto.request.ExpenseRequest;
 import com.agriva.finance.model.dto.response.ExpenseResponse;
 import com.agriva.finance.model.dto.response.ExpenseStagingResponse;
 import com.agriva.finance.model.dto.response.ExpenseSubmissionAck;
+import com.agriva.finance.service.ExpenseService;
+import com.agriva.finance.utils.FinancePaginationValidator;
+import com.agriva.file.service.FileStorageService;
 import com.agriva.shared.models.dto.BatchStatusResponse;
 import com.agriva.shared.models.dto.BatchUploadResponse;
 import com.agriva.shared.models.dto.CursorPageResponse;
 import com.agriva.shared.models.dto.PageResponse;
 import com.agriva.shared.security.AuthenticatedUser;
-import com.agriva.finance.service.ExpenseService;
-import com.agriva.file.service.FileStorageService;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -39,6 +40,7 @@ public class ExpenseController {
 
     private final ExpenseService expenseService;
     private final FileStorageService fileStorageService;
+    private final FinancePaginationValidator paginationValidator;
 
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @ResponseStatus(HttpStatus.ACCEPTED)
@@ -77,9 +79,12 @@ public class ExpenseController {
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size,
             @RequestParam(defaultValue = "expenseDate,desc") String sort) {
+        String[] parts = sort.split(",");
+        Sort.Direction dir = (parts.length > 1 && parts[1].equalsIgnoreCase("asc"))
+                ? Sort.Direction.ASC : Sort.Direction.DESC;
+        PageRequest pr = paginationValidator.validate(page, size, Sort.by(dir, parts[0]), SORTABLE, parts[0]);
         return ResponseEntity.ok(PageResponse.of(expenseService.listExpensesFiltered(
-                u.farmId(), pondId, sourceType,
-                PageRequest.of(page, Math.min(size, 10), parseSort(sort)))));
+                u.farmId(), pondId, sourceType, pr)));
     }
 
     @GetMapping("/{id}")
@@ -123,10 +128,9 @@ public class ExpenseController {
             @RequestParam(required = false) String status,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size) {
-        return ResponseEntity.ok(PageResponse.of(expenseService.listStaging(
-                u.farmId(), status,
-                PageRequest.of(page, Math.min(size, 10),
-                        Sort.by(Sort.Direction.DESC, "submittedAt")))));
+        PageRequest pr = paginationValidator.validate(
+                page, size, Sort.by(Sort.Direction.DESC, "submittedAt"), SORTABLE, "submittedAt");
+        return ResponseEntity.ok(PageResponse.of(expenseService.listStaging(u.farmId(), status, pr)));
     }
 
     @GetMapping("/cursor")
@@ -136,8 +140,8 @@ public class ExpenseController {
             @RequestParam(required = false) String sourceType,
             @RequestParam(required = false) String cursor,
             @RequestParam(defaultValue = "10") int size) {
-        return ResponseEntity.ok(
-                expenseService.listExpensesByCursorFiltered(u.farmId(), pondId, sourceType, cursor, size));
+        return ResponseEntity.ok(expenseService.listExpensesByCursorFiltered(
+                u.farmId(), pondId, sourceType, cursor, size));
     }
 
     @GetMapping("/export")
@@ -146,19 +150,8 @@ public class ExpenseController {
             HttpServletResponse response) throws IOException {
         response.setContentType("text/csv");
         response.setHeader("Content-Disposition", "attachment; filename=\"expenses.csv\"");
-
         try (PrintWriter writer = response.getWriter()) {
             expenseService.exportToCsv(u.farmId(), writer);
         }
-    }
-
-    private Sort parseSort(String sort) {
-        String[] parts = sort.split(",");
-        if (!SORTABLE.contains(parts[0])) {
-            throw new IllegalArgumentException("Invalid sort field: " + parts[0]);
-        }
-        Sort.Direction dir = (parts.length > 1 && parts[1].equalsIgnoreCase("asc"))
-                ? Sort.Direction.ASC : Sort.Direction.DESC;
-        return Sort.by(dir, parts[0]);
     }
 }

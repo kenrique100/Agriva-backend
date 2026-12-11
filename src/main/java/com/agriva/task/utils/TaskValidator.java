@@ -10,7 +10,10 @@ import org.springframework.stereotype.Component;
 public class TaskValidator {
 
     public void validateAction(Task t, String action) {
-        String a = action.toUpperCase();
+        if (action == null || action.isBlank()) {
+            throw new InvalidTaskActionException("Action is required");
+        }
+        String a = action.trim().toUpperCase();
         switch (a) {
             case "START" -> {
                 if (t.getStatus() != TaskStatus.PENDING)

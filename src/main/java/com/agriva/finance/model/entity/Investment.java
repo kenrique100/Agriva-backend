@@ -1,7 +1,7 @@
 package com.agriva.finance.model.entity;
 
-import com.agriva.shared.models.enums.Currency;
 import com.agriva.shared.models.entity.AuditableEntity;
+import com.agriva.shared.models.enums.Currency;
 import jakarta.persistence.*;
 import lombok.*;
 
@@ -12,8 +12,8 @@ import java.util.UUID;
 
 @Entity
 @Table(name = "investment")
-@Data
-@EqualsAndHashCode(callSuper = true)
+@Getter
+@Setter
 @Builder
 @NoArgsConstructor
 @AllArgsConstructor
@@ -62,4 +62,32 @@ public class Investment extends AuditableEntity {
     @Version
     @Column(nullable = false)
     private Long version;
+
+    public void activate(LocalDateTime now) {
+        this.active = true;
+        this.activatedAt = now;
+    }
+
+    public void deactivate() {
+        this.active = false;
+        this.activatedAt = null;
+    }
+
+    public void markDeleted(LocalDateTime now) {
+        setDeletedAt(now);
+        this.active = false;
+        this.activatedAt = null;
+    }
+
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) return true;
+        if (!(o instanceof Investment other)) return false;
+        return id != null && id.equals(other.id);
+    }
+
+    @Override
+    public int hashCode() {
+        return getClass().hashCode();
+    }
 }

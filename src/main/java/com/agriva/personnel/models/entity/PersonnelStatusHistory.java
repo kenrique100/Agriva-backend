@@ -13,7 +13,10 @@ import java.util.UUID;
 
 @Entity
 @Table(name = "personnel_status_history")
-@Data
+@Getter
+@Setter
+@EqualsAndHashCode(onlyExplicitlyIncluded = true)
+@ToString(exclude = "personnel")
 @Builder
 @NoArgsConstructor
 @AllArgsConstructor
@@ -21,6 +24,7 @@ public class PersonnelStatusHistory {
 
     @Id
     @GeneratedValue(strategy = GenerationType.UUID)
+    @EqualsAndHashCode.Include
     private UUID id;
 
     @ManyToOne(fetch = FetchType.LAZY)
@@ -51,5 +55,4 @@ public class PersonnelStatusHistory {
     @CreationTimestamp
     @Column(name = "created_at", updatable = false)
     private LocalDateTime createdAt;
-
 }

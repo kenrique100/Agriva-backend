@@ -7,6 +7,7 @@ import com.agriva.fishery.model.dto.request.PondStockRequest;
 import com.agriva.fishery.model.dto.response.PondResponse;
 import com.agriva.fishery.model.dto.response.PondStockResponse;
 import com.agriva.fishery.model.enums.PondType;
+import com.agriva.fishery.model.enums.StockMovementType;
 import com.agriva.fishery.repository.PondRepository;
 import com.agriva.fishery.repository.PondStockMovementRepository;
 import com.agriva.fishery.repository.PondStockRepository;
@@ -23,6 +24,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.test.context.ActiveProfiles;
 
 import java.math.BigDecimal;
@@ -92,16 +94,15 @@ class FisheryStockIntegrityIT {
 
         assertThat(afterFirst.getId()).isEqualTo(afterSecond.getId());
         assertThat(afterSecond.getQuantity()).isEqualTo(5000L);
-        // (3000*100 + 2000*200) / 5000 = 140.00
         assertThat(afterSecond.getAverageWeightG()).isEqualByComparingTo("140.00");
 
-        // Only one stock row exists
         assertThat(stockRepo.findByPondId(pond.getId())).hasSize(1);
 
-        // Two STOCKING movements recorded
-        var movements = movementRepo.findAllByPondAndSpecies(pond.getId(), "Tilapia");
-        assertThat(movements).hasSize(2);
-        assertThat(movements).allMatch(m -> m.getQuantityDelta() > 0);
+        var movements = movementRepo.findMovements(
+                pond.getId(), null, null,
+                StockMovementType.STOCKING, PageRequest.of(0, 10));
+        assertThat(movements.getContent()).hasSize(2);
+        assertThat(movements.getContent()).allMatch(m -> m.getQuantityDelta() > 0);
     }
 
     @Test
@@ -136,12 +137,11 @@ class FisheryStockIntegrityIT {
         PondResponse pond = createPond("Centre");
         Long staleVersion = pond.getVersion();
 
-        // Simulate an external edit by updating the pond once.
         PondRequest another = pondRequest("Centre Updated");
         pondService.updatePond(pond.getId(), another, farmId);
 
         PondRequest conflicting = pondRequest("Centre Attempt");
-        conflicting.setExpectedVersion(staleVersion); // no longer valid
+        conflicting.setExpectedVersion(staleVersion);
 
         assertThatThrownBy(() -> pondService.updatePond(pond.getId(), conflicting, farmId))
                 .isInstanceOf(OptimisticLockException.class);
@@ -151,9 +151,9 @@ class FisheryStockIntegrityIT {
     void biomassKg_computedWhenWeightAndQuantityPresent() {
         PondResponse pond = createPond("Biomass");
         PondStockResponse row = pondStockService.addStock(pond.getId(),
-                stockRequest("Tilapia", 1000L, new BigDecimal("150.00")), farmId, userId).stock();
+                stockRequest("Tilapia", 1000L, new BigDecimal("150.00")),
+                farmId, userId).stock();
 
-        // 1000 fish * 150 g = 150,000 g = 150 kg
         assertThat(row.getBiomassKg()).isEqualByComparingTo("150.0000");
     }
 

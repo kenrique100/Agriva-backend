@@ -3,6 +3,7 @@ package com.agriva.identity.service.impl;
 import com.agriva.identity.service.TokenBlacklistService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
@@ -19,6 +20,9 @@ public class TokenBlacklistServiceImpl implements TokenBlacklistService {
 
     private final StringRedisTemplate redisTemplate;
 
+    @Value("${agriva.security.token-blacklist.fail-open:true}")
+    private boolean failOpen;
+
     @Override
     public void blacklist(String jti, long ttlSeconds) {
         if (jti == null || ttlSeconds <= 0) return;
@@ -27,8 +31,6 @@ public class TokenBlacklistServiceImpl implements TokenBlacklistService {
                     .set(KEY_PREFIX + jti, "1", Duration.ofSeconds(ttlSeconds));
             log.info("Blacklisted token jti={} for {}s", jti, ttlSeconds);
         } catch (Exception e) {
-            // Redis unavailable: log and rethrow so the caller knows the
-            // user is NOT actually logged out.
             log.error("Blacklist write failed for jti={}", jti, e);
             throw new IllegalStateException("Token revocation could not be persisted", e);
         }
@@ -41,9 +43,7 @@ public class TokenBlacklistServiceImpl implements TokenBlacklistService {
             return redisTemplate.hasKey(KEY_PREFIX + jti);
         } catch (Exception e) {
             log.warn("Blacklist lookup failed for jti={}: {}", jti, e.getMessage());
-            // Fail open — degraded mode allows the token to continue working.
-            // Alternative: fail closed, but that locks everyone out during a Redis outage.
-            return false;
+            return !failOpen;
         }
     }
 
@@ -73,7 +73,7 @@ public class TokenBlacklistServiceImpl implements TokenBlacklistService {
             return tokenIssuedAtEpochSeconds < revokedAt;
         } catch (Exception e) {
             log.warn("User-revoke lookup failed: {}", e.getMessage());
-            return false;
+            return !failOpen;
         }
     }
 }

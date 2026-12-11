@@ -22,6 +22,10 @@ public interface TransactionService {
 
     void delete(UUID id, UUID farmId);
 
+    TransactionResponse post(UUID id, UUID farmId);
+
+    TransactionResponse voidTransaction(UUID id, UUID farmId);
+
     TransactionSummaryResponse summary(UUID id, UUID farmId);
 
     int backfillFromIncome(UUID farmId, UUID userId);

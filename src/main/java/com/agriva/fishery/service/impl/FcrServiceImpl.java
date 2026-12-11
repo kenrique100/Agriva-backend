@@ -7,9 +7,9 @@ import com.agriva.fishery.model.entity.PondStock;
 import com.agriva.fishery.repository.FisheryHarvestRepository;
 import com.agriva.fishery.repository.GrowthSampleRepository;
 import com.agriva.fishery.repository.PondRepository;
-import com.agriva.fishery.repository.PondStockMovementRepository;
 import com.agriva.fishery.repository.PondStockRepository;
 import com.agriva.fishery.service.FcrService;
+import com.agriva.fishery.service.StockLedgerService;
 import com.agriva.shared.exception.BusinessException;
 import com.agriva.shared.exception.PondNotFoundException;
 import lombok.RequiredArgsConstructor;
@@ -34,10 +34,10 @@ public class FcrServiceImpl implements FcrService {
 
     private final PondRepository pondRepository;
     private final PondStockRepository stockRepository;
-    private final PondStockMovementRepository movementRepository;
     private final GrowthSampleRepository growthSampleRepository;
     private final FisheryHarvestRepository harvestRepository;
     private final FeedingEventRepository feedingEventRepository;
+    private final StockLedgerService stockLedger;
 
     @Override
     @Transactional(readOnly = true)
@@ -75,13 +75,18 @@ public class FcrServiceImpl implements FcrService {
         BigDecimal biomassEnd = BigDecimal.ZERO;
         boolean complete = true;
         String missingSpecies = null;
+        LocalDate startBoundary = from.minusDays(1);
 
         for (PondStock stock : stocks) {
             String species = stock.getSpecies();
-            long qtyEnd = stock.getQuantity() == null ? 0L : stock.getQuantity();
+
+            // Historical balance reconstructed from the movement ledger only,
+            // bounded at each reporting edge. Never derived from current stock.
+            long qtyStart = stockLedger.balanceAt(pondId, species, startBoundary);
+            long qtyEnd = stockLedger.balanceAt(pondId, species, to);
 
             BigDecimal avgStart = growthSampleRepository
-                    .findLatestAverageWeightAtOrBefore(pondId, species, from)
+                    .findLatestAverageWeightAtOrBefore(pondId, species, startBoundary)
                     .orElse(null);
             BigDecimal avgEnd = growthSampleRepository
                     .findLatestAverageWeightAtOrBefore(pondId, species, to)
@@ -93,15 +98,12 @@ public class FcrServiceImpl implements FcrService {
                 continue;
             }
 
-            long qtyStart = qtyEnd - movementRepository
-                    .sumQuantityDeltaAfter(pondId, species, from);
-
             biomassStart = biomassStart.add(
                     BigDecimal.valueOf(Math.max(0L, qtyStart))
                             .multiply(avgStart)
                             .divide(THOUSAND, SCALE, RoundingMode.HALF_UP));
             biomassEnd = biomassEnd.add(
-                    BigDecimal.valueOf(qtyEnd)
+                    BigDecimal.valueOf(Math.max(0L, qtyEnd))
                             .multiply(avgEnd)
                             .divide(THOUSAND, SCALE, RoundingMode.HALF_UP));
         }
@@ -129,7 +131,7 @@ public class FcrServiceImpl implements FcrService {
         BigDecimal fcr = feedKg.divide(gainKg, SCALE, RoundingMode.HALF_UP);
         b.fcr(fcr);
         log.info("FCR computed for pond {} from {} to {}: feed={} kg, "
-                        + "gain={} kg (end + harvested - start), FCR={}",
+                        + "gain={} kg, FCR={}",
                 pondId, from, to, feedKg, gainKg, fcr);
         return b.build();
     }

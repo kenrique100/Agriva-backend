@@ -174,12 +174,9 @@ class PersonnelSchedulerIT {
     @Test
     void taskService_processUnvalidatedTasks_resetsSubmittedToUncompleted() {
         TaskResponse t = createTask(LocalDate.now().plusDays(3));
-        taskService.action(t.getId(), farmId, masterUserId, true, "START");
-        taskService.action(t.getId(), farmId, masterUserId, true, "SUBMIT");
+        taskService.action(t.getId(), farmId, masterUserId, true, false, "START");
+        taskService.action(t.getId(), farmId, masterUserId, true, false, "SUBMIT");
 
-        // processUnvalidatedTasks() only resets SUBMITTED tasks whose stopTime is
-        // older than yesterday 00:00 (the 24-hour "stale" window). A fresh SUBMIT
-        // sets stopTime=now, so we age it to simulate a real stale submission.
         Task justSubmitted = taskRepository.findById(t.getId()).orElseThrow();
         justSubmitted.setStopTime(LocalDateTime.now().minusDays(2));
         taskRepository.save(justSubmitted);

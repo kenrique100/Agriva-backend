@@ -1,35 +1,37 @@
-package com.agriva.farming.scheduler;
+package com.agriva.farming.services.impl;
 
 import com.agriva.farming.model.dto.requests.CropCycleRequest;
 import com.agriva.farming.model.entity.Crop;
 import com.agriva.farming.model.entity.CropCycle;
 import com.agriva.farming.model.entity.Field;
 import com.agriva.farming.model.entity.StagedCropCycle;
-import com.agriva.farming.model.enums.CropCycleStatus;
 import com.agriva.farming.model.enums.StagedCropCycleStatus;
 import com.agriva.farming.repository.CropCycleRepository;
 import com.agriva.farming.repository.CropRepository;
 import com.agriva.farming.repository.FieldRepository;
 import com.agriva.farming.repository.StagedCropCycleRepository;
+import com.agriva.farming.services.StagedCropCycleProcessingService;
 import com.agriva.farming.utils.CropCycleRules;
+import com.agriva.shared.lock.DistributedLockService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.PageRequest;
-import org.springframework.scheduling.annotation.Scheduled;
-import org.springframework.stereotype.Component;
+import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
 
-@Component
+@Service
 @RequiredArgsConstructor
 @Slf4j
-public class StagedCropCycleValidator {
+public class StagedCropCycleProcessingServiceImpl implements StagedCropCycleProcessingService {
 
     private static final int MAX_RETRIES = 3;
+    private static final Duration LOCK_TIMEOUT = Duration.ofSeconds(55);
 
     private final StagedCropCycleRepository stagedRepo;
     private final FieldRepository fieldRepo;
@@ -37,36 +39,39 @@ public class StagedCropCycleValidator {
     private final CropCycleRepository cycleRepo;
     private final ObjectMapper objectMapper;
     private final TransactionTemplate txTemplate;
+    private final DistributedLockService lock;
 
-    @Scheduled(cron = "0 * * * * *")
+    @Override
     public void process() {
-        List<StagedCropCycle> due = stagedRepo.findDueForProcessing(
-                LocalDateTime.now(),
-                StagedCropCycleStatus.PENDING,
-                StagedCropCycleStatus.RETRYING,
-                PageRequest.of(0, 100));
+        lock.runIfLocked("staged-crop-cycle-processor", LOCK_TIMEOUT, () -> {
+            List<StagedCropCycle> due = stagedRepo.findDueForProcessing(
+                    LocalDateTime.now(),
+                    StagedCropCycleStatus.PENDING,
+                    StagedCropCycleStatus.RETRYING,
+                    PageRequest.of(0, 100));
 
-        for (StagedCropCycle s : due) {
-            UUID stagedId = s.getId();
-            try {
-                txTemplate.execute(status -> {
-                    tryProcessOne(stagedId);
-                    return null;
-                });
-            } catch (Exception ex) {
-                // Recording uses a fresh transaction so it survives the rollback above.
-                log.warn("Staged crop cycle {} failed: {}", stagedId, ex.getMessage());
+            for (StagedCropCycle s : due) {
+                UUID stagedId = s.getId();
                 try {
                     txTemplate.execute(status -> {
-                        recordFailure(stagedId, ex.getMessage());
+                        tryProcessOne(stagedId);
                         return null;
                     });
-                } catch (Exception recordEx) {
-                    log.error("Failed to record failure for staged cycle {}: {}",
-                            stagedId, recordEx.getMessage(), recordEx);
+                } catch (Exception ex) {
+                    log.warn("Staged crop cycle {} failed: {}", stagedId, ex.getMessage());
+                    try {
+                        txTemplate.execute(status -> {
+                            recordFailure(stagedId, ex.getMessage());
+                            return null;
+                        });
+                    } catch (Exception recordEx) {
+                        log.error("Failed to record failure for staged cycle {}: {}",
+                                stagedId, recordEx.getMessage(), recordEx);
+                    }
                 }
             }
-        }
+            return null;
+        });
     }
 
     private void tryProcessOne(UUID stagedId) {
@@ -89,7 +94,7 @@ public class StagedCropCycleValidator {
                 .crop(crop)
                 .plantingDate(req.getPlantingDate())
                 .expectedHarvestDate(CropCycleRules.expectedHarvestFor(crop, req.getPlantingDate()))
-                .status(CropCycleStatus.PLANNED)
+                .status(CropCycleRules.initialStatus())
                 .notes(req.getNotes())
                 .build();
 
