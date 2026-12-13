@@ -47,7 +47,6 @@ public class KafkaConsumerConfig {
         this.kafkaConnectionDetails = kafkaConnectionDetails;
     }
 
-    /** Properties shared by the main and DLQ producers (identical today, kept separate for evolution). */
     private Map<String, Object> producerProps() {
         Map<String, Object> props = new HashMap<>();
         props.put(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG,
@@ -198,25 +197,6 @@ public class KafkaConsumerConfig {
         Map<String, Object> props = baseProps("agriva-feeding-event-staging-consumer");
         props.put(JsonDeserializer.VALUE_DEFAULT_TYPE, FeedFeedingSubmissionEvent.class.getName());
         return new DefaultKafkaConsumerFactory<>(props);
-    }
-
-    @Bean
-    public org.springframework.kafka.core.ConsumerFactory<String, com.agriva.feeding.kafka.submission.FeedSubmissionEvent>
-    feedSubmissionConsumerFactory() {
-        java.util.Map<String, Object> props = baseProps("agriva-feeding-submission-staging-consumer");
-        props.put(org.springframework.kafka.support.serializer.JsonDeserializer.VALUE_DEFAULT_TYPE,
-                com.agriva.feeding.kafka.submission.FeedSubmissionEvent.class.getName());
-        return new org.springframework.kafka.core.DefaultKafkaConsumerFactory<>(props);
-    }
-
-    @Bean
-    public org.springframework.kafka.config.ConcurrentKafkaListenerContainerFactory<String, com.agriva.feeding.kafka.submission.FeedSubmissionEvent>
-    feedSubmissionKafkaListenerContainerFactory(DefaultErrorHandler handler) {
-        var f = new org.springframework.kafka.config.ConcurrentKafkaListenerContainerFactory<String, com.agriva.feeding.kafka.submission.FeedSubmissionEvent>();
-        f.setConsumerFactory(feedSubmissionConsumerFactory());
-        f.setConcurrency(concurrency);
-        f.setCommonErrorHandler(handler);
-        return f;
     }
 
     private Map<String, Object> baseProps(String groupId) {

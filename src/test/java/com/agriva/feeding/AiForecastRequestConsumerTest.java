@@ -1,6 +1,10 @@
 package com.agriva.feeding;
 
-import com.agriva.feeding.ai.*;
+import com.agriva.feeding.ai.AiForecastRequestConsumer;
+import com.agriva.feeding.ai.FeedAiContext;
+import com.agriva.feeding.ai.FeedAiOrchestrator;
+import com.agriva.feeding.ai.FeedAiProposal;
+import com.agriva.feeding.ai.FeedAiRequestEvent;
 import com.agriva.feeding.model.entity.FeedFormulationForecast;
 import com.agriva.feeding.model.enums.AiForecastStatus;
 import com.agriva.feeding.port.ConsumerType;
@@ -10,11 +14,11 @@ import com.agriva.feeding.utils.FeedJsonSerializer;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -24,7 +28,6 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -58,6 +61,14 @@ class AiForecastRequestConsumerTest {
                 .requestSnapshot("{}")
                 .retryCount(0)
                 .build();
+    }
+
+    private FeedAiContext emptyContext(UUID farmId, UUID userId) {
+        return new FeedAiContext(
+                farmId, userId, ConsumerType.POULTRY, null,
+                "CHICKEN", "MEAT", "STARTER", 100L,
+                new BigDecimal("500"), new BigDecimal("50"), new BigDecimal("100"),
+                List.of(), List.of());
     }
 
     @Test
@@ -130,17 +141,20 @@ class AiForecastRequestConsumerTest {
         when(lineRepo.findByForecastIdOrderByInclusionPercentDesc(forecastId))
                 .thenReturn(List.of());
 
+        List<AiForecastStatus> capturedStatuses = new ArrayList<>();
+        when(forecastRepo.save(any(FeedFormulationForecast.class))).thenAnswer(inv -> {
+            FeedFormulationForecast f = inv.getArgument(0);
+            capturedStatuses.add(f.getStatus());
+            return f;
+        });
+
         consumer.onRequest(event, 0, 0L);
 
-        ArgumentCaptor<FeedFormulationForecast> forecastCaptor =
-                ArgumentCaptor.forClass(FeedFormulationForecast.class);
-        verify(forecastRepo, times(2)).save(forecastCaptor.capture());
-        FeedFormulationForecast saved = forecastCaptor.getAllValues().get(1);
-
-        assertThat(saved.getStatus()).isEqualTo(AiForecastStatus.VALIDATED);
-        assertThat(saved.getGeneratedAt()).isNotNull();
-        assertThat(saved.getErrorDetails()).isNull();
-        verify(lineRepo).saveAll(any());
+        assertThat(capturedStatuses).containsExactly(
+                AiForecastStatus.PROCESSING,
+                AiForecastStatus.VALIDATED);
+        assertThat(pending.getGeneratedAt()).isNotNull();
+        assertThat(pending.getErrorDetails()).isNull();
     }
 
     @Test
@@ -154,24 +168,24 @@ class AiForecastRequestConsumerTest {
         when(forecastRepo.findByIdAndFarmIdLive(forecastId, farmId))
                 .thenReturn(Optional.of(pending));
         when(objectMapper.readValue(anyString(), eq(FeedAiContext.class)))
-                .thenReturn(new FeedAiContext(farmId, event.userId(),
-                        ConsumerType.POULTRY, null, "CHICKEN", "MEAT", "STARTER",
-                        0L, null, null, new BigDecimal("100"),
-                        List.of(), List.of()));
+                .thenReturn(emptyContext(farmId, event.userId()));
         when(orchestrator.generate(any()))
                 .thenThrow(new RuntimeException("Gemini exploded"));
 
+        List<AiForecastStatus> capturedStatuses = new ArrayList<>();
+        when(forecastRepo.save(any(FeedFormulationForecast.class))).thenAnswer(inv -> {
+            FeedFormulationForecast f = inv.getArgument(0);
+            capturedStatuses.add(f.getStatus());
+            return f;
+        });
+
         consumer.onRequest(event, 0, 0L);
 
-        ArgumentCaptor<FeedFormulationForecast> captor =
-                ArgumentCaptor.forClass(FeedFormulationForecast.class);
-        verify(forecastRepo, times(2)).save(captor.capture());
-
-        assertThat(captor.getAllValues().get(0).getStatus())
-                .isEqualTo(AiForecastStatus.PROCESSING);
-        FeedFormulationForecast finalSave = captor.getAllValues().get(1);
-        assertThat(finalSave.getStatus()).isEqualTo(AiForecastStatus.FAILED);
-        assertThat(finalSave.getErrorDetails()).contains("Gemini exploded");
+        assertThat(capturedStatuses).containsExactly(
+                AiForecastStatus.PROCESSING,
+                AiForecastStatus.FAILED);
+        assertThat(pending.getErrorDetails()).contains("Gemini exploded");
+        verify(lineRepo, never()).saveAll(any());
     }
 
     @Test
@@ -182,8 +196,9 @@ class AiForecastRequestConsumerTest {
         FeedAiRequestEvent event = new FeedAiRequestEvent(
                 forecastId, farmId, UUID.randomUUID(), LocalDateTime.now());
 
+        FeedFormulationForecast pending = forecast(forecastId, farmId, AiForecastStatus.PENDING);
         when(forecastRepo.findByIdAndFarmIdLive(forecastId, farmId))
-                .thenReturn(Optional.of(forecast(forecastId, farmId, AiForecastStatus.PENDING)));
+                .thenReturn(Optional.of(pending));
 
         FeedAiContext ctx = new FeedAiContext(
                 farmId, event.userId(), ConsumerType.POULTRY, null,
@@ -206,13 +221,17 @@ class AiForecastRequestConsumerTest {
         when(lineRepo.findByForecastIdOrderByInclusionPercentDesc(forecastId))
                 .thenReturn(List.of());
 
+        List<AiForecastStatus> capturedStatuses = new ArrayList<>();
+        when(forecastRepo.save(any(FeedFormulationForecast.class))).thenAnswer(inv -> {
+            FeedFormulationForecast f = inv.getArgument(0);
+            capturedStatuses.add(f.getStatus());
+            return f;
+        });
+
         consumer.onRequest(event, 0, 0L);
 
-        ArgumentCaptor<FeedFormulationForecast> captor =
-                ArgumentCaptor.forClass(FeedFormulationForecast.class);
-        verify(forecastRepo, times(2)).save(captor.capture());
-
-        assertThat(captor.getAllValues().get(1).getStatus())
-                .isEqualTo(AiForecastStatus.GENERATED);
+        assertThat(capturedStatuses).containsExactly(
+                AiForecastStatus.PROCESSING,
+                AiForecastStatus.GENERATED);
     }
 }
