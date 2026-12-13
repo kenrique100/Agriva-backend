@@ -17,15 +17,10 @@ public interface TreatmentService {
 
     Page<TreatmentResponse> listForPond(UUID pondId, UUID farmId, Pageable pageable);
 
-    @Deprecated
-    void delete(UUID pondId, UUID treatmentId, UUID farmId);
-
     TreatmentResponse voidTreatment(UUID pondId, UUID treatmentId,
                                     VoidTreatmentRequest request, UUID farmId, UUID userId);
 
     WithdrawalResponse getActiveWithdrawals(UUID pondId, UUID farmId);
-
-    LocalDate activeWithdrawalEndsOn(UUID farmId, UUID pondId, String species, LocalDate asOf);
 
     void exportToCsv(UUID farmId, PrintWriter writer, LocalDate from, LocalDate to);
 }

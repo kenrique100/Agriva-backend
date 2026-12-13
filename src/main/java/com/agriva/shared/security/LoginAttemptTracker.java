@@ -8,12 +8,6 @@ import org.springframework.web.context.request.RequestAttributes;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
-/**
- * Bridges the login service to the IP blacklist without threading a
- * request-scoped object through every call. Reads the current request from
- * RequestContextHolder, resolves the real client IP safely, and records /
- * clears failed-login counters.
- */
 @Component
 @RequiredArgsConstructor
 public class LoginAttemptTracker {

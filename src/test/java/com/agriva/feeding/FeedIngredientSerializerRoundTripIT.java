@@ -1,8 +1,10 @@
 package com.agriva.feeding;
 
 import com.agriva.TestcontainersConfiguration;
-import com.agriva.feeding.kafka.producer.FeedIngredientProducer;
-import com.agriva.feeding.model.dto.request.FeedIngredientSubmissionEvent;
+import com.agriva.feeding.kafka.submission.FeedSubmissionEvent;
+import com.agriva.feeding.kafka.submission.FeedSubmissionKafkaConfig;
+import com.agriva.feeding.kafka.submission.FeedSubmissionPublisher;
+import com.agriva.feeding.kafka.submission.FeedSubmissionType;
 import com.agriva.feeding.model.dto.request.IngredientSubmissionPayload;
 import com.agriva.feeding.model.entity.StagedFeedingIngredient;
 import com.agriva.feeding.model.enums.IngredientUnit;
@@ -15,7 +17,6 @@ import com.agriva.identity.models.dto.response.AuthResponse;
 import com.agriva.identity.repository.AuthRepository;
 import com.agriva.identity.service.AuthService;
 import com.agriva.personnel.models.enums.Gender;
-import com.agriva.shared.kafka.topics.FeedIngredientKafkaConfig;
 import com.agriva.shared.models.enums.Currency;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
@@ -47,13 +48,10 @@ import static org.awaitility.Awaitility.await;
 @SpringBootTest
 @ActiveProfiles("test")
 @Import(TestcontainersConfiguration.class)
-@TestPropertySource(properties = {
-        "agriva.feeding.ingredient.validator.cron=0 0 0 1 1 *",
-        "agriva.feeding.ingredient.consumer.immediate-processing.enabled=false"
-})
+@TestPropertySource(properties = "agriva.feeding.ingredient.validator.cron=0 0 0 1 1 *")
 class FeedIngredientSerializerRoundTripIT {
 
-    @Autowired FeedIngredientProducer producer;
+    @Autowired FeedSubmissionPublisher publisher;
     @Autowired StagedFeedingIngredientRepository stagedRepo;
     @Autowired IngredientStockRepository stockRepo;
     @Autowired IngredientRepository ingredientRepo;
@@ -96,16 +94,17 @@ class FeedIngredientSerializerRoundTripIT {
 
     @Test
     void feedIngredientEvent_publishesThroughJsonSerializer_andReachesStaging() throws Exception {
-        long dlqBefore = dlqEndOffset(FeedIngredientKafkaConfig.STAGING_DLQ_TOPIC);
+        long dlqBefore = dlqEndOffset(FeedSubmissionKafkaConfig.STAGING_DLQ_TOPIC);
 
         UUID submissionId = UUID.randomUUID();
         BigDecimal expectedCp = new BigDecimal("44");
         IngredientSubmissionPayload payload = new IngredientSubmissionPayload(
                 "Round-trip Soya", IngredientUnit.KG, new BigDecimal("100"),
                 new BigDecimal("1200"), Currency.XAF, "Serializer Supplier", null,
-                expectedCp);                                    // crudeProteinPct
+                expectedCp);
 
-        producer.publish(new FeedIngredientSubmissionEvent(
+        publisher.publish(new FeedSubmissionEvent(
+                FeedSubmissionType.INGREDIENT,
                 submissionId, farmId, userId, "serializer-feed@test.local",
                 objectMapper.writeValueAsString(payload),
                 LocalDateTime.now(), null, null));
@@ -113,8 +112,8 @@ class FeedIngredientSerializerRoundTripIT {
         await().atMost(Duration.ofSeconds(20)).untilAsserted(() -> {
             StagedFeedingIngredient staged = stagedRepo.findByIdOnly(submissionId).orElse(null);
             assertThat(staged)
-                    .as("consumer must persist the staged row within 20s; " +
-                            "if absent, the producer/consumer serializers disagree")
+                    .as("consumer must persist the staged row within 20s; "
+                            + "if absent, producer and consumer serializers disagree")
                     .isNotNull();
         });
 
@@ -122,12 +121,12 @@ class FeedIngredientSerializerRoundTripIT {
         IngredientSubmissionPayload roundTripped =
                 objectMapper.readValue(staged.getPayloadJson(), IngredientSubmissionPayload.class);
         assertThat(roundTripped.crudeProteinPct())
-                .as("crudeProteinPct must survive producer→Kafka→consumer JSON round-trip")
+                .as("crudeProteinPct must survive producer to Kafka to consumer JSON round-trip")
                 .isEqualByComparingTo(expectedCp);
 
-        long dlqAfter = dlqEndOffset(FeedIngredientKafkaConfig.STAGING_DLQ_TOPIC);
+        long dlqAfter = dlqEndOffset(FeedSubmissionKafkaConfig.STAGING_DLQ_TOPIC);
         assertThat(dlqAfter)
-                .as("DLQ must not have moved; message was rejected by the error handler")
+                .as("DLQ must not have moved; message was accepted by the error handler")
                 .isEqualTo(dlqBefore);
     }
 

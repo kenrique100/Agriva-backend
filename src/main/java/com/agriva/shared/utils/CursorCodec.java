@@ -6,16 +6,6 @@ import java.time.LocalDateTime;
 import java.util.Base64;
 import java.util.UUID;
 
-/**
- * Encodes/decodes the cursor token used by keyset pagination.
- * <p>
- * Format (before base64): "{sortValue}|{id}"
- *   - LocalDate      → ISO_LOCAL_DATE       (2026-10-15)
- *   - LocalDateTime  → ISO_LOCAL_DATE_TIME  (2026-10-15T14:30:00)
- *   - UUID           → canonical form
- * <p>
- * The | separator is safe because ISO dates and UUIDs never contain it.
- */
 public final class CursorCodec {
 
     private CursorCodec() {}
@@ -53,6 +43,24 @@ public final class CursorCodec {
         return parts;
     }
 
-    /** Decoded (sortValue, id) pair. sortValue is a String — callers parse as needed. */
-    public record Decoded(Object sortValue, UUID id) {}
+    public record Decoded(Object sortValue, UUID id) {
+
+        public LocalDate asDate() {
+            if (!(sortValue instanceof LocalDate d)) {
+                throw new IllegalStateException(
+                        "sortValue is not a LocalDate but " +
+                                (sortValue == null ? "null" : sortValue.getClass().getName()));
+            }
+            return d;
+        }
+
+        public LocalDateTime asDateTime() {
+            if (!(sortValue instanceof LocalDateTime dt)) {
+                throw new IllegalStateException(
+                        "sortValue is not a LocalDateTime but " +
+                                (sortValue == null ? "null" : sortValue.getClass().getName()));
+            }
+            return dt;
+        }
+    }
 }

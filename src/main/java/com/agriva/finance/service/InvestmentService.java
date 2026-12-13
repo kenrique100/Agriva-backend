@@ -23,5 +23,5 @@ public interface InvestmentService {
 
     InvestmentResponse deactivate(UUID id, UUID farmId);
 
-    InvestmentResponse getActive(UUID farmId);   // null if none
+    InvestmentResponse getActive(UUID farmId);
 }

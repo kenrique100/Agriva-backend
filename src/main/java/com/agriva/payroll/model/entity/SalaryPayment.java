@@ -1,7 +1,6 @@
 package com.agriva.payroll.model.entity;
 
 import com.agriva.payroll.model.enums.SalaryPaymentStatus;
-import com.agriva.personnel.models.entity.Personnel;
 import jakarta.persistence.*;
 import lombok.*;
 import org.hibernate.annotations.CreationTimestamp;
@@ -15,14 +14,18 @@ import java.util.UUID;
 @Table(name = "salary_payments",
         uniqueConstraints = @UniqueConstraint(name = "ux_salary_payments_ref",
                 columnNames = "payment_reference"))
-@Data
+@Getter
+@Setter
 @Builder
 @NoArgsConstructor
 @AllArgsConstructor
+@EqualsAndHashCode(onlyExplicitlyIncluded = true)
+@ToString
 public class SalaryPayment {
 
     @Id
     @GeneratedValue(strategy = GenerationType.UUID)
+    @EqualsAndHashCode.Include
     private UUID id;
 
     @Column(name = "farm_id", nullable = false)
@@ -45,7 +48,6 @@ public class SalaryPayment {
     @Column(name = "payment_reference", nullable = false, length = 50)
     private String paymentReference;
 
-    /** FK to the Expense row this salary produced — the financial source of truth. */
     @Column(name = "expense_id")
     private UUID expenseId;
 

@@ -10,7 +10,8 @@ import java.util.UUID;
 
 @Entity
 @Table(name = "poultry_mortality_record")
-@Data
+@Getter
+@Setter
 @Builder
 @NoArgsConstructor
 @AllArgsConstructor

@@ -5,6 +5,7 @@ import com.agriva.feeding.port.ConsumerType;
 import com.agriva.feeding.port.FeedConsumerPort;
 import com.agriva.poultry.model.entity.PoultryBatch;
 import com.agriva.poultry.model.entity.PoultryHouse;
+import com.agriva.poultry.model.enums.PoultryBatchStatus;
 import com.agriva.poultry.repository.PoultryBatchRepository;
 import com.agriva.poultry.repository.PoultryHouseRepository;
 import lombok.RequiredArgsConstructor;
@@ -12,25 +13,14 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
-/**
- * Bridges Poultry into the Feeding hub's consumption flow.
- * <p>
- * Headcount aggregates all ACTIVE batches in the house. Display name is
- * {@code "<House> – <Species1>, <Species2>"} with species ordered by current
- * headcount descending, mirroring {@code FisheryFeedAdapter}. Stage is the
- * dominant stage across active batches (weighted by current headcount).
- * <p>
- * {@code resolveConsumerIdByDisplayName} accepts either the full formatted
- * string or the bare house name, so the Excel template works with minimal
- * typing. When the poultry feature flag is disabled, this bean does not exist
- * and feeding returns {@code 422 Consumer type POULTRY is not registered}.
- */
 @Component
 @RequiredArgsConstructor
 @Slf4j
@@ -39,6 +29,7 @@ public class PoultryFeedAdapter implements FeedConsumerPort {
 
     private static final String EN_DASH = " – ";
     private static final String HYPHEN = " - ";
+    private static final BigDecimal THOUSAND = BigDecimal.valueOf(1000);
 
     private final PoultryHouseRepository houseRepository;
     private final PoultryBatchRepository batchRepository;
@@ -49,24 +40,45 @@ public class PoultryFeedAdapter implements FeedConsumerPort {
     }
 
     @Override
-    public Optional<ConsumerSnapshot> snapshot(UUID farmId, UUID houseId) {
+    public Optional<ConsumerSnapshot> snapshot(UUID farmId, UUID consumerId) {
+        Optional<PoultryBatch> batchOpt = batchRepository.findByIdAndFarmId(consumerId, farmId)
+                .filter(b -> b.getStatus() == PoultryBatchStatus.ACTIVE);
+        if (batchOpt.isPresent()) {
+            return Optional.of(toBatchSnapshot(batchOpt.get()));
+        }
+
         Optional<PoultryHouse> houseOpt = houseRepository
-                .findByIdAndFarmIdLive(houseId, farmId)
+                .findByIdAndFarmIdLive(consumerId, farmId)
                 .filter(PoultryHouse::isActive);
         if (houseOpt.isEmpty()) return Optional.empty();
 
         PoultryHouse house = houseOpt.get();
-        List<PoultryBatch> active = batchRepository.findActiveByHouseId(houseId);
+        List<PoultryBatch> active = batchRepository.findActiveByHouseId(house.getId());
 
         long headcount = active.stream()
                 .mapToLong(b -> b.getCurrentCount() == null ? 0L : b.getCurrentCount())
                 .sum();
 
         return Optional.of(new ConsumerSnapshot(
-                houseId,
-                buildDisplayName(house, active),
+                house.getId(),
+                buildHouseDisplayName(house, active),
                 headcount,
-                dominantStage(active)));
+                dominantStage(active),
+                computeBiomassKg(active),
+                null));
+    }
+
+    @Override
+    public List<ConsumerSnapshot> cohortSnapshots(UUID farmId, UUID houseId) {
+        Optional<PoultryHouse> houseOpt = houseRepository
+                .findByIdAndFarmIdLive(houseId, farmId)
+                .filter(PoultryHouse::isActive);
+        if (houseOpt.isEmpty()) return List.of();
+
+        PoultryHouse house = houseOpt.get();
+        return batchRepository.findActiveByHouseId(house.getId()).stream()
+                .map(b -> toBatchSnapshot(b, house.getName()))
+                .toList();
     }
 
     @Override
@@ -91,7 +103,27 @@ public class PoultryFeedAdapter implements FeedConsumerPort {
         return Optional.empty();
     }
 
-    private String buildDisplayName(PoultryHouse house, List<PoultryBatch> active) {
+    private ConsumerSnapshot toBatchSnapshot(PoultryBatch batch) {
+        String houseName = houseRepository.findById(batch.getHouseId())
+                .map(PoultryHouse::getName).orElse(null);
+        return toBatchSnapshot(batch, houseName);
+    }
+
+    private ConsumerSnapshot toBatchSnapshot(PoultryBatch batch, String houseName) {
+        long headcount = batch.getCurrentCount() == null ? 0L : batch.getCurrentCount();
+        BigDecimal avgG = batch.getAverageWeightG();
+        BigDecimal biomass = (avgG != null && headcount > 0)
+                ? avgG.multiply(BigDecimal.valueOf(headcount))
+                  .divide(THOUSAND, 4, RoundingMode.HALF_UP)
+                : null;
+        String stage = batch.getGrowthStage() == null ? null : batch.getGrowthStage().name();
+        String species = batch.getSpecies().name();
+        String display = (houseName != null ? houseName : "House") + EN_DASH + species
+                + " (" + batch.getBatchCode() + ")";
+        return new ConsumerSnapshot(batch.getId(), display, headcount, stage, biomass, null);
+    }
+
+    private String buildHouseDisplayName(PoultryHouse house, List<PoultryBatch> active) {
         String speciesList = active.stream()
                 .collect(Collectors.groupingBy(
                         b -> b.getSpecies().name(),
@@ -109,13 +141,25 @@ public class PoultryFeedAdapter implements FeedConsumerPort {
 
     private String dominantStage(List<PoultryBatch> active) {
         return active.stream()
-                .filter(b -> b.getStage() != null && b.getCurrentCount() != null)
+                .filter(b -> b.getGrowthStage() != null && b.getCurrentCount() != null)
                 .collect(Collectors.groupingBy(
-                        PoultryBatch::getStage,
-                        Collectors.summingLong(PoultryBatch::getCurrentCount)))
+                        b -> b.getGrowthStage().name(),
+                        Collectors.summingLong(b -> b.getCurrentCount() == null ? 0L : b.getCurrentCount())))
                 .entrySet().stream()
                 .max(Map.Entry.comparingByValue())
                 .map(Map.Entry::getKey)
                 .orElse(null);
+    }
+
+    private BigDecimal computeBiomassKg(List<PoultryBatch> active) {
+        BigDecimal total = BigDecimal.ZERO;
+        boolean any = false;
+        for (PoultryBatch b : active) {
+            if (b.getAverageWeightG() != null && b.getCurrentCount() != null && b.getCurrentCount() > 0) {
+                total = total.add(b.getAverageWeightG().multiply(BigDecimal.valueOf(b.getCurrentCount())));
+                any = true;
+            }
+        }
+        return any ? total.divide(THOUSAND, 4, RoundingMode.HALF_UP) : null;
     }
 }

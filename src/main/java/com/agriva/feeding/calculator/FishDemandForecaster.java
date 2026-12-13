@@ -70,7 +70,6 @@ public class FishDemandForecaster implements FeedDemandForecaster {
             throw new BusinessException("Forecast input is required");
         }
 
-        // Canonical species resolution (B2) — one place, one rule.
         String speciesKey = SpeciesKey.of(input.species());
         List<StageDef> stagesProfile = PROFILES.get(speciesKey);
         if (stagesProfile == null) {
@@ -78,8 +77,8 @@ public class FishDemandForecaster implements FeedDemandForecaster {
                     "Species '" + input.species() + "' has no stage profile configured");
         }
 
-        if (input.numberOfHead() <= 0) {
-            throw new BusinessException("numberOfHead must be positive");
+        if (input.headCount() <= 0) {
+            throw new BusinessException("headCount must be positive");
         }
 
         if (input.initialWeightKg() == null || input.targetWeightKg() == null) {
@@ -130,7 +129,7 @@ public class FishDemandForecaster implements FeedDemandForecaster {
             ));
 
             BigDecimal stageTotalFeedKg = feedConsumedPerHeadKg
-                    .multiply(BigDecimal.valueOf(input.numberOfHead()));
+                    .multiply(BigDecimal.valueOf(input.headCount()));
             totalFeedKg = totalFeedKg.add(stageTotalFeedKg);
             totalDays += daysInStage;
         }
@@ -144,14 +143,14 @@ public class FishDemandForecaster implements FeedDemandForecaster {
 
         log.info("{} forecast computed: head={}, initial={}kg, target={}kg, "
                         + "stages={}, totalDays={}, totalFeed={}kg",
-                speciesKey, input.numberOfHead(), input.initialWeightKg(), input.targetWeightKg(),
+                speciesKey, input.headCount(), input.initialWeightKg(), input.targetWeightKg(),
                 stages.size(), totalDays, totalFeedKg.setScale(2, RoundingMode.HALF_UP));
 
         return new DemandForecastResult(
-                stages,
-                totalDays,
                 totalFeedKg,
+                totalDays,
                 avgDaily,
+                stages,
                 VERSION + "-" + speciesKey
         );
     }

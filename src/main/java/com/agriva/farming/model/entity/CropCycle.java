@@ -10,8 +10,8 @@ import java.util.UUID;
 
 @Entity
 @Table(name = "crop_cycles")
-@Data
-@EqualsAndHashCode(callSuper = true)
+@Getter
+@Setter
 @Builder
 @NoArgsConstructor
 @AllArgsConstructor

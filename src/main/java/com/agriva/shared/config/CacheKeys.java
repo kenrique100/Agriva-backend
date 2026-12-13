@@ -1,9 +1,5 @@
 package com.agriva.shared.config;
 
-/**
- * Centralised cache names and TTLs.
- * Every @Cacheable/@CacheEvict uses these constants so the names never drift.
- */
 public final class CacheKeys {
 
     public static final String FARM_BY_ID         = "farmById";

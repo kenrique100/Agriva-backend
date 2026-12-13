@@ -51,6 +51,17 @@ public class Ingredient extends AuditableEntity {
     @DecimalMin(value = "0", message = "Crude protein cannot be negative")
     private BigDecimal crudeProteinPct;
 
+    @Enumerated(EnumType.STRING)
+    @Column(length = 30)
+    private com.agriva.feeding.model.enums.IngredientCategory category;
+
+    @Column(name = "active", nullable = false)
+    @lombok.Builder.Default
+    private boolean active = true;
+
+    @Column(length = 500)
+    private String description;
+
     @Version
     @Column(nullable = false)
     private Long version;

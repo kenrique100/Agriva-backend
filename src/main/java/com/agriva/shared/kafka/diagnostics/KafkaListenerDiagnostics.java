@@ -10,13 +10,6 @@ import org.springframework.stereotype.Component;
 
 import java.util.Collection;
 
-/**
- * Diagnostic bean that logs the state of every @KafkaListener after the
- * application has finished starting. If a listener is missing from this log,
- * @EnableKafka is missing or the @KafkaListener annotation is not being scanned.
- *
- * Safe to keep in production — it only logs at INFO on startup.
- */
 @Component
 @RequiredArgsConstructor
 @Slf4j

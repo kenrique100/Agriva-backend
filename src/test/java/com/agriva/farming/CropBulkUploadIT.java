@@ -6,23 +6,26 @@ import com.agriva.farming.model.dto.requests.FieldRequest;
 import com.agriva.farming.model.dto.response.CropBulkUploadResponse;
 import com.agriva.farming.model.dto.response.CropResponse;
 import com.agriva.farming.model.dto.response.FieldResponse;
+import com.agriva.farming.model.entity.CropCycle;
+import com.agriva.farming.model.enums.StagedCropCycleStatus;
 import com.agriva.farming.repository.*;
+import com.agriva.farming.services.CropCycleService;
+import com.agriva.farming.services.CropCycleStagingService;
+import com.agriva.farming.services.CropService;
+import com.agriva.farming.services.FieldService;
+import com.agriva.farming.services.StagedCropCycleProcessingService;
 import com.agriva.finance.repository.ExpenseRepository;
 import com.agriva.finance.repository.IncomeRepository;
 import com.agriva.finance.repository.InvestmentRepository;
 import com.agriva.finance.repository.TransactionRepository;
-import com.agriva.identity.models.dto.response.AuthResponse;
 import com.agriva.identity.models.dto.request.MasterRegisterRequest;
+import com.agriva.identity.models.dto.response.AuthResponse;
 import com.agriva.identity.repository.AuthRepository;
-import com.agriva.farming.model.entity.CropCycle;
+import com.agriva.identity.service.AuthService;
 import com.agriva.payroll.repository.SalaryPaymentRepository;
 import com.agriva.personnel.models.enums.Gender;
-import com.agriva.farming.model.enums.StagedCropCycleStatus;
 import com.agriva.personnel.repository.PersonnelRepository;
 import com.agriva.personnel.repository.PersonnelStatusHistoryRepository;
-import com.agriva.farming.scheduler.StagedCropCycleValidator;
-import com.agriva.identity.service.AuthService;
-import com.agriva.farming.services.CropManagementService;
 import com.agriva.task.repository.TaskRepository;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
@@ -52,9 +55,12 @@ import static org.awaitility.Awaitility.await;
 @Import(TestcontainersConfiguration.class)
 class CropBulkUploadIT {
 
-    @Autowired CropManagementService cropService;
+    @Autowired FieldService fieldService;
+    @Autowired CropService cropService;
+    @Autowired CropCycleService cropCycleService;
+    @Autowired CropCycleStagingService stagingService;
+    @Autowired StagedCropCycleProcessingService processingService;
     @Autowired AuthService authService;
-    @Autowired StagedCropCycleValidator stagedCropValidator;
 
     @Autowired FieldRepository fieldRepo;
     @Autowired CropRepository cropRepo;
@@ -115,7 +121,7 @@ class CropBulkUploadIT {
 
         AuthResponse master = authService.registerMaster(reg);
         farmId = master.getFarmId();
-        userId = authRepository.findByEmail("bulk@test.local").orElseThrow().getId();
+        userId = authRepository.findByEmailLive("bulk@test.local").orElseThrow().getId();
     }
 
     @Test
@@ -127,13 +133,13 @@ class CropBulkUploadIT {
                 new Object[]{"East Plot",  3.00, "Sandy"}
         );
 
-        CropBulkUploadResponse resp = cropService.bulkUploadFields(file, farmId);
+        CropBulkUploadResponse resp = fieldService.bulkUploadFields(file, farmId);
 
         assertThat(resp.getTotalRows()).isEqualTo(3);
         assertThat(resp.getCreated()).isEqualTo(3);
         assertThat(resp.getFailed()).isZero();
 
-        List<FieldResponse> fields = cropService.getFields(farmId);
+        List<FieldResponse> fields = fieldService.getFields(farmId);
         assertThat(fields).hasSize(3);
         assertThat(fields).extracting(FieldResponse::getName)
                 .containsExactlyInAnyOrder("North Plot", "South Plot", "East Plot");
@@ -144,7 +150,7 @@ class CropBulkUploadIT {
         FieldRequest existing = new FieldRequest();
         existing.setName("Existing Field");
         existing.setSizeHectares(new BigDecimal("1.00"));
-        cropService.createField(existing, farmId);
+        fieldService.createField(existing, farmId);
 
         MultipartFile file = buildExcel(
                 new String[]{"name", "size_hectares", "soil_type"},
@@ -152,7 +158,7 @@ class CropBulkUploadIT {
                 new Object[]{"Existing Field", 3.00, "Clay"}
         );
 
-        CropBulkUploadResponse resp = cropService.bulkUploadFields(file, farmId);
+        CropBulkUploadResponse resp = fieldService.bulkUploadFields(file, farmId);
 
         assertThat(resp.getTotalRows()).isEqualTo(2);
         assertThat(resp.getCreated()).isEqualTo(1);
@@ -164,7 +170,7 @@ class CropBulkUploadIT {
         assertThat(failures).hasSize(1);
         assertThat(failures.get(0).getError()).contains("already exists");
 
-        assertThat(cropService.getFields(farmId)).hasSize(2);
+        assertThat(fieldService.getFields(farmId)).hasSize(2);
     }
 
     @Test
@@ -188,7 +194,7 @@ class CropBulkUploadIT {
     }
 
     @Test
-    void bulkUploadCycles_publishesToKafka_consumerStages_validatorMoves() throws Exception {
+    void bulkUploadCycles_publishesToKafka_consumerStages_processorMoves() throws Exception {
         createField("North Plot");
         createCrop("Maize", 90);
 
@@ -197,11 +203,10 @@ class CropBulkUploadIT {
                 new Object[]{"North Plot", "Maize", "", "2026-12-01", "First cycle"}
         );
 
-        CropBulkUploadResponse resp = cropService.bulkUploadCycles(
+        CropBulkUploadResponse resp = stagingService.bulkUploadCycles(
                 file, farmId, userId, "bulk@test.local");
 
         assertThat(resp.getTotalRows()).isEqualTo(1);
-        // FIX: bulkUploadCycles only ENQUEUES — actual creation is asynchronous.
         assertThat(resp.getQueued()).isEqualTo(1);
         assertThat(resp.getFailed()).isZero();
 
@@ -211,7 +216,7 @@ class CropBulkUploadIT {
                         .isGreaterThanOrEqualTo(1)
         );
 
-        stagedCropValidator.process();
+        processingService.process();
 
         List<CropCycle> cycles = cycleRepo.findByFarmIdLive(farmId);
         assertThat(cycles).hasSize(1);
@@ -237,7 +242,7 @@ class CropBulkUploadIT {
                 new Object[]{"Missing Field", "Maize", "", "2026-12-01", ""}
         );
 
-        CropBulkUploadResponse resp = cropService.bulkUploadCycles(
+        CropBulkUploadResponse resp = stagingService.bulkUploadCycles(
                 file, farmId, userId, "bulk@test.local");
 
         assertThat(resp.getTotalRows()).isEqualTo(1);
@@ -258,7 +263,7 @@ class CropBulkUploadIT {
                 new Object[]{"North Plot", "Missing Crop", "", "2026-12-01", ""}
         );
 
-        CropBulkUploadResponse resp = cropService.bulkUploadCycles(
+        CropBulkUploadResponse resp = stagingService.bulkUploadCycles(
                 file, farmId, userId, "bulk@test.local");
 
         assertThat(resp.getFailed()).isEqualTo(1);
@@ -275,7 +280,7 @@ class CropBulkUploadIT {
                 new Object[]{"North Plot", "Maize", "", "2026-12-01", ""}
         );
 
-        cropService.bulkUploadCycles(file, farmId, userId, "bulk@test.local");
+        stagingService.bulkUploadCycles(file, farmId, userId, "bulk@test.local");
 
         await().atMost(Duration.ofSeconds(60)).untilAsserted(() ->
                 assertThat(stagedRepo.findByFarmId(farmId, PageRequest.of(0, 100))
@@ -283,7 +288,7 @@ class CropBulkUploadIT {
                         .isGreaterThanOrEqualTo(1)
         );
 
-        var stats = cropService.stagingStats(farmId);
+        var stats = stagingService.stagingStats(farmId);
         assertThat(stats).containsKeys("PENDING", "RETRYING", "MOVED", "FAILED");
         long present = stats.get("PENDING") + stats.get("MOVED");
         assertThat(present).isGreaterThanOrEqualTo(1);
@@ -326,7 +331,7 @@ class CropBulkUploadIT {
         FieldRequest req = new FieldRequest();
         req.setName(name);
         req.setSizeHectares(new BigDecimal("1.00"));
-        return cropService.createField(req, farmId);
+        return fieldService.createField(req, farmId);
     }
 
     private CropResponse createCrop(String name, int daysToHarvest) {

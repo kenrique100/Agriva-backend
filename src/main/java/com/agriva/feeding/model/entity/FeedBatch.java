@@ -10,7 +10,8 @@ import java.util.UUID;
 
 @Entity
 @Table(name = "feed_batch")
-@Data
+@Getter
+@Setter
 @Builder
 @NoArgsConstructor
 @AllArgsConstructor
@@ -58,6 +59,34 @@ public class FeedBatch {
 
     @Column(name = "idempotency_key", length = 100)
     private String idempotencyKey;
+
+    @Column(name = "lot_code", length = 100)
+    private String lotCode;
+
+    @Column(name = "remaining_quantity_kg", precision = 19, scale = 4)
+    private BigDecimal remainingQuantityKg;
+
+    @Column(name = "reserved_quantity_kg", nullable = false, precision = 19, scale = 4)
+    @Builder.Default
+    private BigDecimal reservedQuantityKg = BigDecimal.ZERO;
+
+    @Column(name = "expiry_date")
+    private LocalDate expiryDate;
+
+    @Column(name = "quality_status", nullable = false, length = 20)
+    @Builder.Default
+    private String qualityStatus = "OK";
+
+    @Column(name = "storage_location", length = 120)
+    private String storageLocation;
+
+    @Column(name = "production_status", nullable = false, length = 20)
+    @Builder.Default
+    private String productionStatus = "AVAILABLE";
+
+    @Version
+    @Column(nullable = false)
+    private Long version;
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;

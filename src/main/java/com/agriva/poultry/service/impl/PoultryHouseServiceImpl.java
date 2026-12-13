@@ -1,6 +1,6 @@
 package com.agriva.poultry.service.impl;
 
-import com.agriva.poultry.mapper.PoultryHouseMapper;
+import com.agriva.poultry.mapper.PoultryMapper;
 import com.agriva.poultry.model.dto.request.PoultryHouseRequest;
 import com.agriva.poultry.model.dto.response.PoultryHouseResponse;
 import com.agriva.poultry.model.entity.PoultryBatch;
@@ -8,6 +8,7 @@ import com.agriva.poultry.model.entity.PoultryHouse;
 import com.agriva.poultry.repository.PoultryBatchRepository;
 import com.agriva.poultry.repository.PoultryHouseRepository;
 import com.agriva.poultry.service.PoultryHouseService;
+import com.agriva.poultry.util.PoultryValidator;
 import com.agriva.shared.exception.BusinessException;
 import com.agriva.shared.exception.ResourceNotFoundException;
 import lombok.RequiredArgsConstructor;
@@ -28,18 +29,19 @@ public class PoultryHouseServiceImpl implements PoultryHouseService {
 
     private final PoultryHouseRepository houseRepository;
     private final PoultryBatchRepository batchRepository;
-    private final PoultryHouseMapper mapper;
+    private final PoultryMapper mapper;
 
     @Override
     @Transactional
     public PoultryHouseResponse createHouse(PoultryHouseRequest request, UUID farmId, UUID userId) {
-        if (houseRepository.existsByFarmIdAndNameLive(farmId, request.getName())) {
+        String name = PoultryValidator.normalizeName(request.getName());
+        if (houseRepository.existsByFarmIdAndNameLive(farmId, name)) {
             throw new BusinessException("Poultry house with this name already exists");
         }
 
         PoultryHouse house = PoultryHouse.builder()
                 .farmId(farmId)
-                .name(request.getName().trim())
+                .name(name)
                 .location(request.getLocation())
                 .capacity(request.getCapacity())
                 .createdByUserId(userId)
@@ -49,13 +51,13 @@ public class PoultryHouseServiceImpl implements PoultryHouseService {
         PoultryHouse saved = houseRepository.save(house);
         log.info("Poultry house {} created for farm {} (name='{}')",
                 saved.getId(), farmId, saved.getName());
-        return mapper.toResponse(saved);
+        return mapper.toHouseResponse(saved);
     }
 
     @Override
     @Transactional(readOnly = true)
     public Page<PoultryHouseResponse> listHouses(UUID farmId, Pageable pageable) {
-        return houseRepository.findByFarmIdLive(farmId, pageable).map(mapper::toResponse);
+        return houseRepository.findByFarmIdLive(farmId, pageable).map(mapper::toHouseResponse);
     }
 
     @Override
@@ -63,26 +65,27 @@ public class PoultryHouseServiceImpl implements PoultryHouseService {
     public PoultryHouseResponse getHouse(UUID id, UUID farmId) {
         PoultryHouse house = loadHouse(id, farmId);
         List<PoultryBatch> batches = batchRepository.findByHouseId(id);
-        return mapper.toResponse(house, mapper.toBatchSummary(batches));
+        return mapper.toHouseResponse(house, mapper.toBatchSummary(batches));
     }
 
     @Override
     @Transactional
     public PoultryHouseResponse updateHouse(UUID id, PoultryHouseRequest request, UUID farmId) {
         PoultryHouse house = loadHouse(id, farmId);
+        String name = PoultryValidator.normalizeName(request.getName());
 
-        if (!house.getName().equals(request.getName())
-                && houseRepository.existsByFarmIdAndNameLiveExcluding(farmId, request.getName(), id)) {
+        if (!house.getName().equals(name)
+                && houseRepository.existsByFarmIdAndNameLiveExcluding(farmId, name, id)) {
             throw new BusinessException("Poultry house with this name already exists");
         }
 
-        house.setName(request.getName().trim());
+        house.setName(name);
         house.setLocation(request.getLocation());
         house.setCapacity(request.getCapacity());
 
         PoultryHouse saved = houseRepository.save(house);
         log.info("Poultry house {} updated for farm {}", id, farmId);
-        return mapper.toResponse(saved);
+        return mapper.toHouseResponse(saved);
     }
 
     @Override

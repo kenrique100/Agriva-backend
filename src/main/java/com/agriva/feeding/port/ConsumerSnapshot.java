@@ -11,10 +11,6 @@ public record ConsumerSnapshot(
         BigDecimal biomassKg,
         UUID fisheryBatchId
 ) {
-    public ConsumerSnapshot(UUID consumerId, String displayName, long headcount, String stage) {
-        this(consumerId, displayName, headcount, stage, null, null);
-    }
-
     public ConsumerSnapshot {
         if (consumerId == null) throw new IllegalArgumentException("consumerId is required");
         if (displayName == null || displayName.isBlank())

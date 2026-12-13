@@ -1,5 +1,8 @@
 package com.agriva.fishery.model.enums;
 
+import lombok.Getter;
+
+@Getter
 public enum InvestmentBand {
     LOW_MEDIUM("Low–medium"),
     MEDIUM("Medium"),
@@ -13,7 +16,4 @@ public enum InvestmentBand {
         this.displayName = displayName;
     }
 
-    public String getDisplayName() {
-        return displayName;
-    }
 }

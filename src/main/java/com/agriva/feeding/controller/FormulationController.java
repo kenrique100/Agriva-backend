@@ -21,7 +21,8 @@ import java.util.UUID;
 @RestController
 @RequestMapping("/api/v1/feeding/formulations")
 @RequiredArgsConstructor
-@ConditionalOnProperty(name = "agriva.feeding.formulation.enabled", havingValue = "true", matchIfMissing = true)
+@ConditionalOnProperty(name = "agriva.feeding.formulation-enabled",
+        havingValue = "true", matchIfMissing = true)
 public class FormulationController {
 
     private final FormulationService formulationService;

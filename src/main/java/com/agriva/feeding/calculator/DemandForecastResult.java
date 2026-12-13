@@ -4,9 +4,23 @@ import java.math.BigDecimal;
 import java.util.List;
 
 public record DemandForecastResult(
-        List<GrowthStageResult> stages,
-        int totalDays,
         BigDecimal totalFeedKg,
+        int totalDays,
         BigDecimal averageDailyFeedKg,
-        String algorithmVersion
-) {}
+        List<GrowthStageResult> stages,
+        String algorithmVersion,
+        List<WeeklyFeedProjection> weeklyBreakdown,
+        List<MonthlyFeedProjection> monthlyBreakdown,
+        List<String> assumptions,
+        boolean feedShortageFlag,
+        BigDecimal estimatedAvailableKg
+) {
+
+    public DemandForecastResult(BigDecimal totalFeedKg, int totalDays,
+                                BigDecimal averageDailyFeedKg,
+                                List<GrowthStageResult> stages,
+                                String algorithmVersion) {
+        this(totalFeedKg, totalDays, averageDailyFeedKg, stages, algorithmVersion,
+                List.of(), List.of(), List.of(), false, null);
+    }
+}

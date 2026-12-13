@@ -2,6 +2,7 @@ package com.agriva.feeding.service;
 
 import com.agriva.feeding.model.dto.response.*;
 import com.agriva.shared.models.dto.BatchStatusResponse;
+import com.agriva.shared.models.dto.BatchUploadResponse;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.web.multipart.MultipartFile;
@@ -11,10 +12,10 @@ import java.util.UUID;
 
 public interface FeedBulkService {
 
-    FeedBulkUploadResponse bulkUploadIngredients(MultipartFile file, UUID farmId, UUID userId, String email);
-    FeedBulkUploadResponse bulkUploadFormulations(MultipartFile file, UUID farmId, UUID userId, String email);
-    FeedBulkUploadResponse bulkUploadProductions(MultipartFile file, UUID farmId, UUID userId, String email);
-    FeedBulkUploadResponse bulkUploadFeedings(MultipartFile file, UUID farmId, UUID userId, String email);
+    BatchUploadResponse bulkUploadIngredients(MultipartFile file, UUID farmId, UUID userId, String email);
+    BatchUploadResponse bulkUploadFormulations(MultipartFile file, UUID farmId, UUID userId, String email);
+    BatchUploadResponse bulkUploadProductions(MultipartFile file, UUID farmId, UUID userId, String email);
+    BatchUploadResponse bulkUploadFeedings(MultipartFile file, UUID farmId, UUID userId, String email);
 
     Page<StagedFeedingIngredientResponse> listStagedIngredients(UUID farmId, String status, Pageable pageable);
     Page<StagedFeedingFormulationResponse> listStagedFormulations(UUID farmId, String status, Pageable pageable);

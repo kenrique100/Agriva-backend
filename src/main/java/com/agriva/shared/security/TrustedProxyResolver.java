@@ -7,18 +7,6 @@ import org.springframework.stereotype.Component;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
 
-/**
- * Resolves the real client IP from an HTTP request.
- * <p>
- * SECURITY: X-Forwarded-For / X-Real-IP are trusted ONLY when the direct
- * peer (request.getRemoteAddr()) is in a configured trusted proxy range
- * (e.g. your load balancer). Otherwise, an attacker sets
- * "X-Forwarded-For: 1.2.3.4" on every request and bypasses both this
- * filter and the RateLimitFilter.
- * <p>
- * Set agriva.security.proxy.trusted-cidrs=10.0.0.0/8,172.16.0.0/12
- * or leave it blank if the app is not behind a reverse proxy.
- */
 @Component
 public class TrustedProxyResolver {
 

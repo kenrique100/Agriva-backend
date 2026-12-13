@@ -13,7 +13,7 @@ import com.agriva.feeding.repository.FormulationLineRepository;
 import com.agriva.feeding.repository.FormulationRepository;
 import com.agriva.feeding.repository.IngredientRepository;
 import com.agriva.feeding.repository.IngredientStockRepository;
-import com.agriva.feeding.service.ForecastService;
+import com.agriva.feeding.service.DemandForecastService;
 import com.agriva.fishery.repository.PondRepository;
 import com.agriva.fishery.repository.PondStockRepository;
 import com.agriva.identity.models.dto.request.MasterRegisterRequest;
@@ -39,7 +39,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 @Import(TestcontainersConfiguration.class)
 class FeedForecastIT {
 
-    @Autowired ForecastService forecastService;
+    @Autowired DemandForecastService forecastService;
     @Autowired AuthService authService;
     @Autowired AuthRepository authRepository;
     @Autowired FarmRepository farmRepository;
@@ -53,7 +53,6 @@ class FeedForecastIT {
     @Autowired DemandForecastRepository demandForecastRepo;
     @Autowired IngredientStockRepository ingredientStockRepo;
     @Autowired IngredientRepository ingredientRepo;
-
     @Autowired PondStockRepository pondStockRepo;
     @Autowired PondRepository pondRepo;
 
@@ -99,17 +98,14 @@ class FeedForecastIT {
 
     @Test
     void postForecast_withTilapiaCalculator_succeeds() {
-        // Arrange
         DemandForecastRequest req = new DemandForecastRequest();
         req.setSpecies("TILAPIA");
         req.setNumberOfHead(100L);
         req.setInitialWeightKg(new BigDecimal("0.05"));
         req.setTargetWeightKg(new BigDecimal("0.50"));
 
-        // Act
         DemandForecastResponse response = forecastService.createForecast(req, farmId, userId);
 
-        // Assert
         assertThat(response).isNotNull();
         assertThat(response.getSpecies()).isEqualTo("TILAPIA");
         assertThat(response.getTotalDays()).isGreaterThan(0);

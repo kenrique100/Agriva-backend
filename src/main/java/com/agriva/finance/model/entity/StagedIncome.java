@@ -11,7 +11,8 @@ import java.util.UUID;
 @Entity
 @Table(name = "staged_income")
 @IdClass(StagedIncomeId.class)
-@Data
+@Getter
+@Setter
 @Builder
 @NoArgsConstructor
 @AllArgsConstructor
@@ -69,4 +70,16 @@ public class StagedIncome implements StagedSubmission {
     @Version
     @Column(nullable = false)
     private Long version;
+
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) return true;
+        if (!(o instanceof StagedIncome other)) return false;
+        return id != null && id.equals(other.id) && submittedAt != null && submittedAt.equals(other.submittedAt);
+    }
+
+    @Override
+    public int hashCode() {
+        return getClass().hashCode();
+    }
 }

@@ -3,6 +3,7 @@ package com.agriva.feeding.controller;
 import com.agriva.feeding.model.dto.response.*;
 import com.agriva.feeding.service.FeedBulkService;
 import com.agriva.shared.models.dto.BatchStatusResponse;
+import com.agriva.shared.models.dto.BatchUploadResponse;
 import com.agriva.shared.models.dto.PageResponse;
 import com.agriva.shared.security.AuthenticatedUser;
 import lombok.RequiredArgsConstructor;
@@ -32,17 +33,18 @@ public class FeedBulkController {
     @PostMapping(value = "/bulk/ingredients", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @ResponseStatus(HttpStatus.ACCEPTED)
     @PreAuthorize("hasAnyRole('MASTER','ADMIN')")
-    public ResponseEntity<FeedBulkUploadResponse> bulkIngredients(
+    public ResponseEntity<BatchUploadResponse> bulkIngredients(
             @AuthenticationPrincipal AuthenticatedUser u,
             @RequestPart("file") MultipartFile file) {
         return ResponseEntity.accepted().body(bulkService.bulkUploadIngredients(
                 file, u.farmId(), u.userId(), u.email()));
     }
 
+
     @PostMapping(value = "/bulk/formulations", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @ResponseStatus(HttpStatus.ACCEPTED)
     @PreAuthorize("hasAnyRole('MASTER','ADMIN')")
-    public ResponseEntity<FeedBulkUploadResponse> bulkFormulations(
+    public ResponseEntity<BatchUploadResponse> bulkFormulations(
             @AuthenticationPrincipal AuthenticatedUser u,
             @RequestPart("file") MultipartFile file) {
         return ResponseEntity.accepted().body(bulkService.bulkUploadFormulations(
@@ -52,17 +54,17 @@ public class FeedBulkController {
     @PostMapping(value = "/bulk/productions", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @ResponseStatus(HttpStatus.ACCEPTED)
     @PreAuthorize("hasAnyRole('MASTER','ADMIN')")
-    public ResponseEntity<FeedBulkUploadResponse> bulkProductions(
+    public ResponseEntity<BatchUploadResponse> bulkProductions(
             @AuthenticationPrincipal AuthenticatedUser u,
             @RequestPart("file") MultipartFile file) {
-        return ResponseEntity.accepted().body(bulkService.bulkUploadProductions
-                (file, u.farmId(), u.userId(), u.email()));
+        return ResponseEntity.accepted().body(bulkService.bulkUploadProductions(
+                file, u.farmId(), u.userId(), u.email()));
     }
 
     @PostMapping(value = "/bulk/feedings", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @ResponseStatus(HttpStatus.ACCEPTED)
     @PreAuthorize("hasAnyRole('MASTER','ADMIN')")
-    public ResponseEntity<FeedBulkUploadResponse> bulkFeedings(
+    public ResponseEntity<BatchUploadResponse> bulkFeedings(
             @AuthenticationPrincipal AuthenticatedUser u,
             @RequestPart("file") MultipartFile file) {
         return ResponseEntity.accepted().body(bulkService.bulkUploadFeedings(

@@ -25,4 +25,11 @@ public class FeedBatchResponse {
     private String notes;
     private UUID createdByUserId;
     private LocalDateTime createdAt;
+    private String lotCode;
+    private BigDecimal remainingQuantityKg;
+    private BigDecimal reservedQuantityKg;
+    private LocalDate expiryDate;
+    private String qualityStatus;
+    private String storageLocation;
+    private String productionStatus;
 }

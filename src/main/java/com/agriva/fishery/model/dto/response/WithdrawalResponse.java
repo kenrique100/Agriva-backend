@@ -10,15 +10,6 @@ import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
 
-/**
- * Active treatment withdrawals for a pond. A treatment is "active" when
- * <ol>
- *   <li>it is not voided, and</li>
- *   <li>{@code administered_at <= today < administered_at + withdrawal_days}.</li>
- * </ol>
- * {@code endsOn} is the earliest active end date (the date after which
- * harvest is first possible without overriding).
- */
 @Data
 @Builder
 @NoArgsConstructor

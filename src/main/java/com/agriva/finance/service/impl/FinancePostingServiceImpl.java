@@ -34,9 +34,9 @@ public class FinancePostingServiceImpl implements FinancePostingPort {
     @Override
     @Transactional
     public PostingResult postExpense(ExpenseCommand cmd) {
-        Optional<UUID> existingId = find(cmd.sourceType(), cmd.sourceId());
-        if (existingId.isPresent()) {
-            return new PostingResult(PostingResult.Status.ALREADY_BOOKED, existingId.get());
+        Optional<UUID> existing = find(cmd.farmId(), cmd.sourceType(), cmd.sourceId());
+        if (existing.isPresent()) {
+            return new PostingResult(PostingResult.Status.ALREADY_BOOKED, existing.get());
         }
 
         ExpenseRequest req = new ExpenseRequest();
@@ -58,9 +58,9 @@ public class FinancePostingServiceImpl implements FinancePostingPort {
     @Override
     @Transactional
     public PostingResult postIncome(IncomeCommand cmd) {
-        Optional<UUID> existingId = find(cmd.sourceType(), cmd.sourceId());
-        if (existingId.isPresent()) {
-            return new PostingResult(PostingResult.Status.ALREADY_BOOKED, existingId.get());
+        Optional<UUID> existing = find(cmd.farmId(), cmd.sourceType(), cmd.sourceId());
+        if (existing.isPresent()) {
+            return new PostingResult(PostingResult.Status.ALREADY_BOOKED, existing.get());
         }
 
         IncomeRequest req = new IncomeRequest();
@@ -84,50 +84,51 @@ public class FinancePostingServiceImpl implements FinancePostingPort {
 
     @Override
     @Transactional
-    public void updateIncomePayment(UUID sourceId, BigDecimal newAmountReceived) {
-        incomeRepository.findBySourceId(sourceId).ifPresentOrElse(income -> {
-            income.setAmountReceived(newAmountReceived);
-            income.calculateDueBalance();
-            incomeRepository.save(income);
-            log.info("Updated income payment for sourceId={}, newAmountReceived={}, newDueBalance={}",
-                    sourceId, newAmountReceived, income.getDueBalance());
-        }, () -> log.warn("No income record found for sourceId={} to update payment", sourceId));
+    public void updateIncomePayment(UUID farmId, String sourceType, UUID sourceId, BigDecimal newAmountReceived) {
+        incomeRepository.findByFarmIdAndSourceTypeAndSourceIdAndDeletedAtIsNull(farmId, sourceType, sourceId)
+                .ifPresentOrElse(income -> {
+                    income.setAmountReceived(newAmountReceived);
+                    income.calculateDueBalance();
+                    incomeRepository.save(income);
+                    log.info("Updated income payment farmId={} sourceType={} sourceId={} newAmount={}",
+                            farmId, sourceType, sourceId, newAmountReceived);
+                }, () -> log.warn("No income record for farmId={} sourceType={} sourceId={}",
+                        farmId, sourceType, sourceId));
     }
 
     @Override
     @Transactional
-    public void reverse(String sourceType, UUID sourceId) {
-        incomeRepository.findBySourceTypeAndSourceId(sourceType, sourceId).ifPresent(income -> {
-            income.setDeletedAt(LocalDateTime.now());
-            incomeRepository.save(income);
-            log.info("Reversed (soft-deleted) income {} for sourceType={}, sourceId={}",
-                    income.getId(), sourceType, sourceId);
-        });
+    public void reverse(UUID farmId, String sourceType, UUID sourceId) {
+        incomeRepository.findByFarmIdAndSourceTypeAndSourceIdAndDeletedAtIsNull(farmId, sourceType, sourceId)
+                .ifPresent(income -> {
+                    income.markDeleted(LocalDateTime.now());
+                    incomeRepository.save(income);
+                    log.info("Reversed income {} for farm {} source {}:{}",
+                            income.getId(), farmId, sourceType, sourceId);
+                });
 
-        expenseRepository.findBySourceId(sourceId).ifPresent(expense -> {
-            expense.setDeletedAt(LocalDateTime.now());
-            expenseRepository.save(expense);
-            log.info("Reversed (soft-deleted) expense {} for sourceType={}, sourceId={}",
-                    expense.getId(), sourceType, sourceId);
-        });
+        expenseRepository.findByFarmIdAndSourceTypeAndSourceIdAndDeletedAtIsNull(farmId, sourceType, sourceId)
+                .ifPresent(expense -> {
+                    expense.markDeleted(LocalDateTime.now());
+                    expenseRepository.save(expense);
+                    log.info("Reversed expense {} for farm {} source {}:{}",
+                            expense.getId(), farmId, sourceType, sourceId);
+                });
     }
 
     @Override
     @Transactional(readOnly = true)
-    public Optional<UUID> find(String sourceType, UUID sourceId) {
-        if (sourceType == null || sourceId == null) return Optional.empty();
+    public Optional<UUID> find(UUID farmId, String sourceType, UUID sourceId) {
+        if (farmId == null || sourceType == null || sourceId == null) return Optional.empty();
 
-        Optional<Income> income = incomeRepository.findBySourceTypeAndSourceId(sourceType, sourceId);
-        if (income.isPresent() && income.get().getDeletedAt() == null) {
+        Optional<Income> income = incomeRepository
+                .findByFarmIdAndSourceTypeAndSourceIdAndDeletedAtIsNull(farmId, sourceType, sourceId);
+        if (income.isPresent()) {
             return Optional.of(income.get().getId());
         }
 
-        Optional<Expense> expense = expenseRepository.findBySourceTypeAndSourceId(sourceType, sourceId);
-        if (expense.isPresent() && expense.get().getDeletedAt() == null) {
-            return Optional.of(expense.get().getId());
-        }
-
-        return Optional.empty();
+        Optional<Expense> expense = expenseRepository
+                .findByFarmIdAndSourceTypeAndSourceIdAndDeletedAtIsNull(farmId, sourceType, sourceId);
+        return expense.map(Expense::getId);
     }
-
 }

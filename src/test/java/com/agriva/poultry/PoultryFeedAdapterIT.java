@@ -15,12 +15,16 @@ import com.agriva.poultry.model.dto.request.PoultryBatchRequest;
 import com.agriva.poultry.model.dto.request.PoultryHouseRequest;
 import com.agriva.poultry.model.dto.response.PoultryBatchResponse;
 import com.agriva.poultry.model.dto.response.PoultryHouseResponse;
+import com.agriva.poultry.model.enums.PoultryBatchStatus;
+import com.agriva.poultry.model.enums.PoultryGrowthStage;
+import com.agriva.poultry.model.enums.PoultryProductionType;
+import com.agriva.poultry.model.enums.PoultrySex;
 import com.agriva.poultry.model.enums.PoultrySpecies;
 import com.agriva.poultry.repository.PoultryBatchRepository;
 import com.agriva.poultry.repository.PoultryHouseRepository;
 import com.agriva.poultry.service.PoultryBatchService;
 import com.agriva.poultry.service.PoultryHouseService;
-import com.agriva.poultry.service.PoultryMortalityService;
+import com.agriva.poultry.service.PoultryOperationsService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -42,7 +46,7 @@ class PoultryFeedAdapterIT {
     @Autowired PoultryFeedAdapter adapter;
     @Autowired PoultryHouseService houseService;
     @Autowired PoultryBatchService batchService;
-    @Autowired PoultryMortalityService mortalityService;
+    @Autowired PoultryOperationsService operationsService;
     @Autowired AuthService authService;
     @Autowired PoultryHouseRepository houseRepo;
     @Autowired PoultryBatchRepository batchRepo;
@@ -87,14 +91,15 @@ class PoultryFeedAdapterIT {
     @Test
     void snapshot_aggregatesActiveBatches() {
         var house = createHouse("House A");
-        createBatch(house.getId(), PoultrySpecies.BROILER, 2000L, "GROWER");
-        createBatch(house.getId(), PoultrySpecies.LAYER, 500L, "LAYER");
+        createBatch(house.getId(), PoultrySpecies.CHICKEN, PoultryProductionType.MEAT, 2000L, PoultryGrowthStage.GROWER);
+        createBatch(house.getId(), PoultrySpecies.CHICKEN, PoultryProductionType.EGG, 500L, PoultryGrowthStage.LAYER);
 
         Optional<ConsumerSnapshot> snap = adapter.snapshot(farmId, house.getId());
         assertThat(snap).isPresent();
         assertThat(snap.get().consumerId()).isEqualTo(house.getId());
         assertThat(snap.get().headcount()).isEqualTo(2500L);
-        assertThat(snap.get().displayName()).isEqualTo("House A – BROILER, LAYER");
+        // New grouping is by biological species → both CHICKEN batches collapse to "CHICKEN"
+        assertThat(snap.get().displayName()).isEqualTo("House A – CHICKEN");
         assertThat(snap.get().stage()).isEqualTo("GROWER"); // dominant by count
     }
 
@@ -111,21 +116,20 @@ class PoultryFeedAdapterIT {
     @Test
     void snapshot_closedBatches_ignored() {
         var house = createHouse("House B");
-        var b1 = createBatch(house.getId(), PoultrySpecies.BROILER, 1000L, "GROWER");
-        createBatch(house.getId(), PoultrySpecies.LAYER, 500L, "LAYER");
-        batchService.updateStatus(b1.getId(),
-                com.agriva.poultry.model.enums.PoultryBatchStatus.CLOSED, farmId);
+        var b1 = createBatch(house.getId(), PoultrySpecies.CHICKEN, PoultryProductionType.MEAT, 1000L, PoultryGrowthStage.GROWER);
+        createBatch(house.getId(), PoultrySpecies.CHICKEN, PoultryProductionType.EGG, 500L, PoultryGrowthStage.LAYER);
+        batchService.updateStatus(b1.getId(), PoultryBatchStatus.CLOSED, farmId);
 
         Optional<ConsumerSnapshot> snap = adapter.snapshot(farmId, house.getId());
         assertThat(snap).isPresent();
         assertThat(snap.get().headcount()).isEqualTo(500L);
-        assertThat(snap.get().displayName()).isEqualTo("House B – LAYER");
+        assertThat(snap.get().displayName()).isEqualTo("House B – CHICKEN");
     }
 
     @Test
     void snapshot_deletedHouse_returnsEmpty() {
         var house = createHouse("Gone");
-        createBatch(house.getId(), PoultrySpecies.BROILER, 100L, "GROWER");
+        createBatch(house.getId(), PoultrySpecies.CHICKEN, PoultryProductionType.MEAT, 100L, PoultryGrowthStage.GROWER);
         houseService.deleteHouse(house.getId(), farmId);
         assertThat(adapter.snapshot(farmId, house.getId())).isEmpty();
     }
@@ -148,7 +152,7 @@ class PoultryFeedAdapterIT {
     @Test
     void snapshot_afterMortality_reflectsDecrement() {
         var house = createHouse("Mortality House");
-        var batch = createBatch(house.getId(), PoultrySpecies.BROILER, 5000L, "GROWER");
+        var batch = createBatch(house.getId(), PoultrySpecies.CHICKEN, PoultryProductionType.MEAT, 5000L, PoultryGrowthStage.GROWER);
 
         var beforeSnap = adapter.snapshot(farmId, house.getId()).orElseThrow();
         assertThat(beforeSnap.headcount()).isEqualTo(5000L);
@@ -156,7 +160,7 @@ class PoultryFeedAdapterIT {
         MortalityRecordRequest req = new MortalityRecordRequest();
         req.setQuantity(100L);
         req.setRecordedAt(LocalDate.now());
-        mortalityService.record(batch.getId(), req, farmId, userId);
+        operationsService.recordMortality(batch.getId(), req, farmId, userId);
 
         var afterSnap = adapter.snapshot(farmId, house.getId()).orElseThrow();
         assertThat(afterSnap.headcount()).isEqualTo(4900L);
@@ -165,14 +169,11 @@ class PoultryFeedAdapterIT {
     @Test
     void snapshot_afterMultipleMortalities_reflectsCumulativeDecrement() {
         var house = createHouse("MultiMortality House");
-        var batch = createBatch(house.getId(), PoultrySpecies.BROILER, 1000L, "GROWER");
+        var batch = createBatch(house.getId(), PoultrySpecies.CHICKEN, PoultryProductionType.MEAT, 1000L, PoultryGrowthStage.GROWER);
 
-        mortalityService.record(batch.getId(), mortalityReq(50L, LocalDate.now().minusDays(2)),
-                farmId, userId);
-        mortalityService.record(batch.getId(), mortalityReq(25L, LocalDate.now().minusDays(1)),
-                farmId, userId);
-        mortalityService.record(batch.getId(), mortalityReq(125L, LocalDate.now()),
-                farmId, userId);
+        operationsService.recordMortality(batch.getId(), mortalityReq(50L, LocalDate.now().minusDays(2)), farmId, userId);
+        operationsService.recordMortality(batch.getId(), mortalityReq(25L, LocalDate.now().minusDays(1)), farmId, userId);
+        operationsService.recordMortality(batch.getId(), mortalityReq(125L, LocalDate.now()), farmId, userId);
 
         var snap = adapter.snapshot(farmId, house.getId()).orElseThrow();
         assertThat(snap.headcount()).isEqualTo(800L); // 1000 - 50 - 25 - 125
@@ -181,15 +182,15 @@ class PoultryFeedAdapterIT {
     @Test
     void resolveByDisplayName_fullString_works() {
         var house = createHouse("House 5");
-        createBatch(house.getId(), PoultrySpecies.BROILER, 100L, "GROWER");
-        assertThat(adapter.resolveConsumerIdByDisplayName(farmId, "House 5 – BROILER"))
+        createBatch(house.getId(), PoultrySpecies.CHICKEN, PoultryProductionType.MEAT, 100L, PoultryGrowthStage.GROWER);
+        assertThat(adapter.resolveConsumerIdByDisplayName(farmId, "House 5 – CHICKEN"))
                 .contains(house.getId());
     }
 
     @Test
     void resolveByDisplayName_bareName_works() {
         var house = createHouse("House 6");
-        createBatch(house.getId(), PoultrySpecies.BROILER, 100L, "GROWER");
+        createBatch(house.getId(), PoultrySpecies.CHICKEN, PoultryProductionType.MEAT, 100L, PoultryGrowthStage.GROWER);
         assertThat(adapter.resolveConsumerIdByDisplayName(farmId, "House 6"))
                 .contains(house.getId());
     }
@@ -203,8 +204,8 @@ class PoultryFeedAdapterIT {
     @Test
     void resolveByDisplayName_hyphenSuffix_works() {
         var house = createHouse("House 7");
-        createBatch(house.getId(), PoultrySpecies.LAYER, 100L, "LAYER");
-        assertThat(adapter.resolveConsumerIdByDisplayName(farmId, "House 7 - LAYER"))
+        createBatch(house.getId(), PoultrySpecies.CHICKEN, PoultryProductionType.EGG, 100L, PoultryGrowthStage.LAYER);
+        assertThat(adapter.resolveConsumerIdByDisplayName(farmId, "House 7 - CHICKEN"))
                 .contains(house.getId());
     }
 
@@ -215,12 +216,15 @@ class PoultryFeedAdapterIT {
     }
 
     private PoultryBatchResponse createBatch(UUID houseId, PoultrySpecies species,
-                                             long count, String stage) {
+                                             PoultryProductionType type,
+                                             long count, PoultryGrowthStage stage) {
         PoultryBatchRequest br = new PoultryBatchRequest();
         br.setSpecies(species);
+        br.setProductionType(type);
+        br.setSex(PoultrySex.MIXED);
+        br.setGrowthStage(stage);
         br.setInitialCount(count);
         br.setArrivalDate(LocalDate.now().minusDays(5));
-        br.setStage(stage);
         return batchService.createBatch(houseId, br, farmId, userId);
     }
 

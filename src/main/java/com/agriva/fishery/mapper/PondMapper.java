@@ -6,6 +6,8 @@ import com.agriva.fishery.model.dto.response.PondSummaryResponse;
 import com.agriva.fishery.model.dto.response.PondTypeInfoResponse;
 import com.agriva.fishery.model.entity.Pond;
 import com.agriva.fishery.model.entity.PondStock;
+import com.agriva.fishery.util.StockCalculator;
+import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
@@ -51,7 +53,7 @@ public class PondMapper {
                 .stage(stock.getStage())
                 .stockedAt(stock.getStockedAt())
                 .version(stock.getVersion())
-                .biomassKg(computeBiomassKg(stock.getQuantity(), stock.getAverageWeightG()))
+                .biomassKg(StockCalculator.biomassKg(stock.getAverageWeightG(), stock.getQuantity()))
                 .build();
     }
 
@@ -73,19 +75,6 @@ public class PondMapper {
                 .map(Map.Entry::getKey)
                 .toList();
 
-        BigDecimal weightedSum = BigDecimal.ZERO;
-        long weightedQty = 0L;
-        for (PondStock s : stocks) {
-            if (s.getAverageWeightG() != null && s.getQuantity() != null && s.getQuantity() > 0) {
-                weightedSum = weightedSum.add(
-                        s.getAverageWeightG().multiply(BigDecimal.valueOf(s.getQuantity())));
-                weightedQty += s.getQuantity();
-            }
-        }
-        BigDecimal averageWeightG = weightedQty > 0
-                ? weightedSum.divide(BigDecimal.valueOf(weightedQty), 2, RoundingMode.HALF_UP)
-                : null;
-
         String dominantStage = stocks.stream()
                 .filter(s -> s.getStage() != null && s.getQuantity() != null)
                 .collect(Collectors.groupingBy(
@@ -99,7 +88,7 @@ public class PondMapper {
         return PondResponse.StockSummary.builder()
                 .totalQuantity(totalQuantity)
                 .species(species)
-                .averageWeightG(averageWeightG)
+                .averageWeightG(computeWeightedAvg(stocks))
                 .dominantStage(dominantStage)
                 .build();
     }
@@ -125,9 +114,19 @@ public class PondMapper {
                 .build();
     }
 
-    private static BigDecimal computeBiomassKg(Long quantity, BigDecimal averageWeightG) {
-        if (quantity == null || averageWeightG == null) return null;
-        return averageWeightG.multiply(BigDecimal.valueOf(quantity))
-                .divide(BigDecimal.valueOf(1000), 4, RoundingMode.HALF_UP);
+    @Nullable
+    private static BigDecimal computeWeightedAvg(List<PondStock> stocks) {
+        BigDecimal weightedSum = BigDecimal.ZERO;
+        long weightedQty = 0L;
+        for (PondStock s : stocks) {
+            if (s.getAverageWeightG() != null && s.getQuantity() != null && s.getQuantity() > 0) {
+                weightedSum = weightedSum.add(
+                        s.getAverageWeightG().multiply(BigDecimal.valueOf(s.getQuantity())));
+                weightedQty += s.getQuantity();
+            }
+        }
+        return weightedQty > 0
+                ? weightedSum.divide(BigDecimal.valueOf(weightedQty), 2, RoundingMode.HALF_UP)
+                : null;
     }
 }

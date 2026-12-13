@@ -4,11 +4,14 @@ import lombok.Getter;
 
 @Getter
 public enum PoultrySpecies {
-    BROILER("Broiler"),
-    LAYER("Layer"),
-    COCKEREL("Cockerel"),
+    CHICKEN("Chicken"),
     TURKEY("Turkey"),
     DUCK("Duck"),
+    GOOSE("Goose"),
+    GUINEA_FOWL("Guinea fowl"),
+    QUAIL("Quail"),
+    PIGEON("Pigeon"),
+    OSTRICH("Ostrich"),
     OTHER("Other");
 
     private final String displayName;

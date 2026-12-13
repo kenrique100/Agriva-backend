@@ -25,26 +25,8 @@ public interface IncomeRepository extends JpaRepository<Income, UUID> {
     @Query("SELECT i FROM Income i WHERE i.farmId = :farmId AND i.deletedAt IS NULL")
     Page<Income> findByFarmIdLive(@Param("farmId") UUID farmId, Pageable pageable);
 
-    @Query("""
-        SELECT i FROM Income i
-        WHERE i.farmId = :farmId
-          AND i.deletedAt IS NULL
-          AND (:cursorDate IS NULL
-               OR i.incomeDate < :cursorDate
-               OR (i.incomeDate = :cursorDate AND i.id < :cursorId))
-        ORDER BY i.incomeDate DESC, i.id DESC
-    """)
-    List<Income> findCursorPage(
-            @Param("farmId") UUID farmId,
-            @Param("cursorDate") LocalDate cursorDate,
-            @Param("cursorId") UUID cursorId,
-            Pageable limit);
-
     @Query("SELECT i FROM Income i WHERE i.id = :id AND i.farmId = :farmId AND i.deletedAt IS NULL")
     Optional<Income> findByIdAndFarmIdLive(@Param("id") UUID id, @Param("farmId") UUID farmId);
-
-    @Query("SELECT i FROM Income i WHERE i.transactionId = :txId AND i.deletedAt IS NULL")
-    List<Income> findByTransactionIdLive(@Param("txId") UUID txId);
 
     @Query("SELECT i FROM Income i WHERE i.transactionId IN :ids AND i.deletedAt IS NULL")
     List<Income> findByTransactionIdInLive(@Param("ids") Collection<UUID> ids);
@@ -52,7 +34,6 @@ public interface IncomeRepository extends JpaRepository<Income, UUID> {
     @Query("SELECT i FROM Income i WHERE i.farmId = :farmId " +
             "AND i.transactionId IS NULL AND i.deletedAt IS NULL")
     List<Income> findByFarmIdAndTransactionIdIsNull(@Param("farmId") UUID farmId);
-
 
     @Query("SELECT CASE WHEN COUNT(i) > 0 THEN TRUE ELSE FALSE END FROM Income i " +
             "WHERE i.farmId = :farmId AND i.amountReceived = :amountReceived " +
@@ -69,6 +50,7 @@ public interface IncomeRepository extends JpaRepository<Income, UUID> {
                                      @Param("receipt") String receipt);
 
     long countByFarmId(UUID farmId);
+
     long countByFarmIdAndCreatedByUserId(UUID farmId, UUID userId);
 
     @Query("SELECT SUM(i.amountReceived) FROM Income i WHERE i.farmId = :farmId AND i.deletedAt IS NULL")
@@ -92,21 +74,6 @@ public interface IncomeRepository extends JpaRepository<Income, UUID> {
             "GROUP BY i.currency")
     List<Object[]> sumAmountGroupedByCurrencyAndCreatedByUserId(
             @Param("farmId") UUID farmId, @Param("userId") UUID userId);
-
-    @Query("SELECT i.createdByUserId, COUNT(i) FROM Income i " +
-            "WHERE i.farmId = :farmId AND i.deletedAt IS NULL AND i.createdByUserId IS NOT NULL " +
-            "GROUP BY i.createdByUserId")
-    List<Object[]> countByFarmIdGroupedByCreator(@Param("farmId") UUID farmId);
-
-    @Query("SELECT i.createdByUserId, SUM(i.amountReceived) FROM Income i " +
-            "WHERE i.farmId = :farmId AND i.deletedAt IS NULL AND i.createdByUserId IS NOT NULL " +
-            "GROUP BY i.createdByUserId")
-    List<Object[]> sumGroupedByCreator(@Param("farmId") UUID farmId);
-
-    default BigDecimal sumAmountByFarmIdOrZero(UUID farmId) {
-        BigDecimal v = sumAmountByFarmId(farmId);
-        return v == null ? BigDecimal.ZERO : v;
-    }
 
     @Query("SELECT COALESCE(SUM(i.amountReceived), 0) FROM Income i " +
             "WHERE i.farmId = :farmId AND i.pondId = :pondId " +
@@ -171,6 +138,7 @@ public interface IncomeRepository extends JpaRepository<Income, UUID> {
 
     Optional<Income> findByFarmIdAndSourceTypeAndSourceIdAndDeletedAtIsNull(UUID farmId, String sourceType, UUID sourceId);
 
-    Optional<Income> findBySourceId(UUID sourceId);
-    Optional<Income> findBySourceTypeAndSourceId(String sourceType, UUID sourceId);
+    @Query("SELECT i.transactionId, SUM(i.amountReceived) FROM Income i " +
+            "WHERE i.transactionId IN :txIds AND i.deletedAt IS NULL GROUP BY i.transactionId")
+    List<Object[]> sumAmountByTransactionIdIn(@Param("txIds") Collection<UUID> txIds);
 }

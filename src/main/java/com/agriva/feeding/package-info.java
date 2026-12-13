@@ -3,9 +3,10 @@
         allowedDependencies = {
                 "shared",
                 "identity",
-                "finance :: enums",
-                "finance :: dto-request",
-                "finance :: *"
+                "personnel",
+                "finance :: api",
+                "finance :: kafka",
+                "finance :: dto-request"
         }
 )
 package com.agriva.feeding;

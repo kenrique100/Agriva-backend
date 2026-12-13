@@ -49,15 +49,17 @@ public class TilapiaDemandForecaster implements FeedDemandForecaster {
         if (input == null) {
             throw new BusinessException("Forecast input is required");
         }
+
         String key = SpeciesKey.of(input.species());
         if (!SpeciesKey.TILAPIA.equals(key)) {
             throw new BusinessException("Species '" + input.species()
                     + "' is not supported by this algorithm. Currently supported: TILAPIA");
         }
 
-        if (input.numberOfHead() <= 0) {
-            throw new BusinessException("numberOfHead must be positive");
+        if (input.headCount() <= 0) {
+            throw new BusinessException("headCount must be positive");
         }
+
         if (input.initialWeightKg() == null || input.targetWeightKg() == null) {
             throw new BusinessException("initialWeightKg and targetWeightKg are required");
         }
@@ -106,7 +108,7 @@ public class TilapiaDemandForecaster implements FeedDemandForecaster {
             ));
 
             BigDecimal stageTotalFeedKg = feedConsumedPerHeadKg
-                    .multiply(BigDecimal.valueOf(input.numberOfHead()));
+                    .multiply(BigDecimal.valueOf(input.headCount()));
             totalFeedKg = totalFeedKg.add(stageTotalFeedKg);
             totalDays += daysInStage;
         }
@@ -121,10 +123,10 @@ public class TilapiaDemandForecaster implements FeedDemandForecaster {
 
         log.info("Tilapia forecast computed: head={}, initial={}kg, target={}kg, "
                         + "stages={}, totalDays={}, totalFeed={}kg",
-                input.numberOfHead(), input.initialWeightKg(), input.targetWeightKg(),
+                input.headCount(), input.initialWeightKg(), input.targetWeightKg(),
                 stages.size(), totalDays, totalFeedKg);
 
-        return new DemandForecastResult(stages, totalDays, totalFeedKg, avgDaily, VERSION);
+        return new DemandForecastResult(totalFeedKg, totalDays, avgDaily, stages, VERSION);
     }
 
     @Override

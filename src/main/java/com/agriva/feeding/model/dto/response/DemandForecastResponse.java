@@ -1,5 +1,6 @@
 package com.agriva.feeding.model.dto.response;
 
+import com.agriva.feeding.port.ConsumerType;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -29,6 +30,7 @@ public class DemandForecastResponse {
     private BigDecimal targetCpValue;
     private UUID formulaTemplateId;
     private UUID pondId;
+    private UUID houseId;
     private BigDecimal totalFeedKg;
     private Integer totalDays;
     private BigDecimal averageDailyFeedKg;
@@ -37,6 +39,15 @@ public class DemandForecastResponse {
     private List<Stage> stages;
     private BigDecimal computedCpValue;
     private Map<String, BigDecimal> nutrientSummary;
+    private ConsumerType consumerType;
+    private String productionType;
+    private String growthStage;
+    private Integer forecastPeriodDays;
+    private List<Weekly> weeklyBreakdown;
+    private List<Monthly> monthlyBreakdown;
+    private List<String> assumptions;
+    private Boolean feedShortageFlag;
+    private BigDecimal estimatedAvailableKg;
 
     @Data
     @Builder
@@ -51,5 +62,24 @@ public class DemandForecastResponse {
         private BigDecimal feedConsumedKg;
         private BigDecimal dailyFeedRequirementKg;
         private Integer feedingTimesPerDay;
+    }
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class Weekly {
+        private Integer weekNumber;
+        private BigDecimal feedKg;
+        private Integer feedingCount;
+    }
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class Monthly {
+        private Integer monthNumber;
+        private BigDecimal feedKg;
     }
 }

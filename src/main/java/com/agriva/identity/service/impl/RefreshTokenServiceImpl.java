@@ -1,11 +1,12 @@
 package com.agriva.identity.service.impl;
 
-import com.agriva.shared.exception.InvalidTokenException;
 import com.agriva.identity.service.RefreshTokenService;
+import com.agriva.shared.exception.InvalidTokenException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Service;
 
 import java.nio.charset.StandardCharsets;
@@ -13,6 +14,7 @@ import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.util.Base64;
+import java.util.Collections;
 import java.util.Set;
 import java.util.UUID;
 
@@ -26,6 +28,11 @@ public class RefreshTokenServiceImpl implements RefreshTokenService {
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final int TOKEN_BYTES = 64;
 
+    private static final DefaultRedisScript<String> CONSUME_SCRIPT = new DefaultRedisScript<>(
+            "local value = redis.call('GET', KEYS[1]) " +
+                    "if value then redis.call('DEL', KEYS[1]) return value else return false end",
+            String.class);
+
     private final StringRedisTemplate redis;
 
     @Value("${agriva.security.jwt.refresh-token-ttl-seconds:604800}")
@@ -38,7 +45,6 @@ public class RefreshTokenServiceImpl implements RefreshTokenService {
         Duration ttl = Duration.ofSeconds(ttlSeconds);
 
         redis.opsForValue().set(TOKEN_PREFIX + hash, userId.toString(), ttl);
-        // Track the set of active refresh tokens per user (for revoke-all).
         redis.opsForSet().add(USER_TOKENS_PREFIX + userId, hash);
         redis.expire(USER_TOKENS_PREFIX + userId, ttl);
 
@@ -51,21 +57,20 @@ public class RefreshTokenServiceImpl implements RefreshTokenService {
             throw new InvalidTokenException("Refresh token is required");
         }
         String hash = sha256(rawToken);
-        String userIdStr = redis.opsForValue().get(TOKEN_PREFIX + hash);
+        String userIdStr = redis.execute(CONSUME_SCRIPT,
+                Collections.singletonList(TOKEN_PREFIX + hash));
 
         if (userIdStr == null) {
             throw new InvalidTokenException("Refresh token is invalid or has expired");
         }
 
         UUID userId;
-        try { userId = UUID.fromString(userIdStr); }
-        catch (IllegalArgumentException e) {
-            redis.delete(TOKEN_PREFIX + hash);
+        try {
+            userId = UUID.fromString(userIdStr);
+        } catch (IllegalArgumentException e) {
             throw new InvalidTokenException("Refresh token is invalid");
         }
 
-        // Single-use: delete immediately. Rotation happens at the controller.
-        redis.delete(TOKEN_PREFIX + hash);
         redis.opsForSet().remove(USER_TOKENS_PREFIX + userId, hash);
         return userId;
     }

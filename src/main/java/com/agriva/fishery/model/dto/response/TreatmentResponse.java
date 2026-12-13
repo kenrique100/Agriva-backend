@@ -31,7 +31,6 @@ public class TreatmentResponse {
     private String administeredByName;
     private String notes;
     private LocalDateTime createdAt;
-
     private boolean voided;
     private String voidReason;
     private LocalDate withdrawalEndsOn;

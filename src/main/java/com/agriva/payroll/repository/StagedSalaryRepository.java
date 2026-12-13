@@ -36,8 +36,8 @@ public interface StagedSalaryRepository extends JpaRepository<StagedSalary, Stag
             Pageable pageable);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
-    @Query("SELECT s FROM StagedSalary s WHERE s.id = :id")
-    Optional<StagedSalary> findByIdForUpdate(@Param("id") UUID id);
+    @Query("SELECT s FROM StagedSalary s WHERE s.id = :id ORDER BY s.submittedAt DESC")
+    List<StagedSalary> findByIdForUpdate(@Param("id") UUID id);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("""
@@ -46,8 +46,9 @@ public interface StagedSalaryRepository extends JpaRepository<StagedSalary, Stag
               AND (s.status = :pending
                    OR (s.status = :retrying
                        AND (s.nextRetryAt IS NULL OR s.nextRetryAt <= :now)))
+            ORDER BY s.submittedAt DESC
             """)
-    Optional<StagedSalary> findDueByIdForUpdate(
+    List<StagedSalary> findDueByIdForUpdate(
             @Param("id") UUID id,
             @Param("now") LocalDateTime now,
             @Param("pending") StagedSalaryStatus pending,

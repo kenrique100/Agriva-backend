@@ -19,7 +19,7 @@ import org.springframework.web.bind.annotation.*;
 @RestController
 @RequestMapping("/api/v1/feeding")
 @RequiredArgsConstructor
-@ConditionalOnProperty(name = "agriva.feeding.production.enabled",
+@ConditionalOnProperty(name = "agriva.feeding.production-enabled",
         havingValue = "true", matchIfMissing = true)
 public class ProductionController {
 

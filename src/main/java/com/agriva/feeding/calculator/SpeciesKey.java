@@ -19,10 +19,12 @@ public final class SpeciesKey {
         if (species == null || species.isBlank()) {
             throw new BusinessException("Species is required");
         }
+
         String upper = species.trim().toUpperCase(Locale.ROOT);
         for (String key : SUPPORTED) {
             if (upper.contains(key)) return key;
         }
+
         throw new BusinessException(
                 "Species '" + species + "' is not supported. Supported: " + SUPPORTED);
     }
@@ -30,9 +32,5 @@ public final class SpeciesKey {
     /** e.g. "TILAPIA" -> "AGRIVA_DEFAULT_TILAPIA_GROWER". */
     public static String defaultTemplateNameFor(String species) {
         return "AGRIVA_DEFAULT_" + of(species) + "_GROWER";
-    }
-
-    public static List<String> supported() {
-        return SUPPORTED;
     }
 }

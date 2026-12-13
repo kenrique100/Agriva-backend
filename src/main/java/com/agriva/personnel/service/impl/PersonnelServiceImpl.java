@@ -1,27 +1,26 @@
 package com.agriva.personnel.service.impl;
 
+import com.agriva.file.service.FileStorageService;
 import com.agriva.identity.models.entity.User;
 import com.agriva.identity.repository.AuthRepository;
 import com.agriva.payroll.repository.SalaryPaymentRepository;
 import com.agriva.personnel.mapper.PersonnelMapper;
-import com.agriva.payroll.mapper.SalaryMapper;
-import com.agriva.task.mapper.TaskMapper;
-import com.agriva.personnel.models.dto.response.PersonnelProfileResponse;
 import com.agriva.personnel.models.dto.request.PersonnelStatusUpdateRequest;
 import com.agriva.personnel.models.dto.request.PersonnelUpdateRequest;
+import com.agriva.personnel.models.dto.response.PersonnelProfileResponse;
 import com.agriva.personnel.models.dto.response.PersonnelResponse;
 import com.agriva.personnel.models.dto.response.PersonnelStatusHistoryResponse;
-import com.agriva.personnel.models.enums.PersonnelStatus;
 import com.agriva.personnel.models.entity.Personnel;
-import com.agriva.personnel.models.entity.PersonnelStatusHistory;
+import com.agriva.personnel.models.enums.PersonnelStatus;
 import com.agriva.personnel.repository.PersonnelRepository;
 import com.agriva.personnel.repository.PersonnelStatusHistoryRepository;
+import com.agriva.personnel.service.PersonnelService;
+import com.agriva.personnel.utils.PersonnelHelper;
+import com.agriva.personnel.utils.PersonnelProfileHelper;
+import com.agriva.personnel.utils.PersonnelValidator;
 import com.agriva.shared.exception.BusinessException;
 import com.agriva.shared.exception.PersonnelNotFoundException;
 import com.agriva.shared.security.RoleConstants;
-import com.agriva.file.service.FileStorageService;
-import com.agriva.personnel.service.PersonnelService;
-import com.agriva.personnel.utils.PersonnelValidator;
 import com.agriva.task.repository.TaskRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -48,8 +47,8 @@ public class PersonnelServiceImpl implements PersonnelService {
     private final AuthRepository authRepository;
     private final PersonnelValidator validator;
     private final PersonnelMapper mapper;
-    private final TaskMapper taskMapper;
-    private final SalaryMapper salaryMapper;
+    private final PersonnelHelper helper;
+    private final PersonnelProfileHelper profileHelper;
     private final FileStorageService fileStorageService;
 
     @Override
@@ -64,13 +63,13 @@ public class PersonnelServiceImpl implements PersonnelService {
     @Override
     @Transactional(readOnly = true)
     public PersonnelResponse get(UUID id, UUID farmId) {
-        return mapper.toResponse(load(id, farmId));
+        return mapper.toResponse(helper.load(id, farmId));
     }
 
     @Override
     @Transactional(readOnly = true)
     public PersonnelProfileResponse getProfile(UUID id, UUID farmId) {
-        return buildProfile(load(id, farmId));
+        return profileHelper.buildProfile(helper.load(id, farmId));
     }
 
     @Override
@@ -79,28 +78,13 @@ public class PersonnelServiceImpl implements PersonnelService {
         Personnel p = personnelRepository.findByUserIdLive(userId)
                 .orElseThrow(() -> new PersonnelNotFoundException(
                         "No personnel record linked to this user"));
-        return buildProfile(p);
-    }
-
-    private PersonnelProfileResponse buildProfile(Personnel p) {
-        List<PersonnelStatusHistoryResponse> history =
-                historyRepository.findByPersonnelIdOrderByStartTimestampDesc(p.getId())
-                        .stream().map(mapper::toHistoryResponse).toList();
-
-        return PersonnelProfileResponse.builder()
-                .personnel(mapper.toResponse(p))
-                .statusHistory(history)
-                .tasks(taskRepository.findByPersonnelIdLive(p.getId())
-                        .stream().map(taskMapper::toResponse).toList())
-                .salaryPayments(salaryRepository.findByPersonnelId(p.getId())
-                        .stream().map(salaryMapper::toResponse).toList())
-                .build();
+        return profileHelper.buildProfile(p);
     }
 
     @Override
     @Transactional
     public PersonnelResponse update(UUID id, PersonnelUpdateRequest req, UUID farmId) {
-        Personnel p = load(id, farmId);
+        Personnel p = helper.load(id, farmId);
         validator.validateUpdate(p, req);
 
         if (Boolean.TRUE.equals(p.getIsFarmOwner())
@@ -124,7 +108,7 @@ public class PersonnelServiceImpl implements PersonnelService {
     @Override
     @Transactional
     public PersonnelResponse changeStatus(UUID id, PersonnelStatusUpdateRequest req, UUID farmId) {
-        Personnel p = load(id, farmId);
+        Personnel p = helper.load(id, farmId);
 
         if (Boolean.TRUE.equals(p.getIsFarmOwner())) {
             throw new BusinessException("The farm owner's status cannot be changed here.");
@@ -133,60 +117,47 @@ public class PersonnelServiceImpl implements PersonnelService {
         validator.validateStatusTransition(p, req.getStatus());
         validator.validateStatusPayload(req);
 
-        closeCurrentHistory(p);
+        LocalDateTime now = LocalDateTime.now();
+        helper.closeCurrentHistory(p, now);
 
         PersonnelStatus newStatus = req.getStatus();
-        p.setStatusChangeTimestamp(LocalDateTime.now());
+        p.setStatusChangeTimestamp(now);
         p.setStatusExpiration(null);
         p.setSuspensionDuration(null);
         p.setTerminationTimestamp(null);
 
-        PersonnelStatusHistory h = PersonnelStatusHistory.builder()
-                .personnel(p)
-                .status(newStatus)
-                .startTimestamp(LocalDateTime.now())
-                .createdAt(LocalDateTime.now())
-                .build();
+        Duration allocated = null;
+        LocalDateTime expectedEnd = null;
 
         switch (newStatus) {
             case ON_LEAVE -> {
                 LocalDateTime ret = req.getExpectedReturnDate().atStartOfDay();
                 p.setStatusExpiration(ret);
-                h.setExpectedEndTimestamp(ret);
-                h.setAllocatedDuration(Duration.between(
-                        req.getLeaveStartDate().atStartOfDay(), ret));
+                expectedEnd = ret;
+                allocated = Duration.between(
+                        req.getLeaveStartDate().atStartOfDay(), ret);
             }
             case SUSPENDED -> {
-                LocalDateTime end = LocalDateTime.now().plus(req.getSuspensionDuration());
+                LocalDateTime end = now.plus(req.getSuspensionDuration());
                 p.setSuspensionDuration(req.getSuspensionDuration());
                 p.setStatusExpiration(end);
-                h.setAllocatedDuration(req.getSuspensionDuration());
-                h.setExpectedEndTimestamp(end);
+                allocated = req.getSuspensionDuration();
+                expectedEnd = end;
             }
-            case TERMINATED -> p.setTerminationTimestamp(LocalDateTime.now());
+            case TERMINATED -> p.setTerminationTimestamp(now);
             default -> { }
         }
         p.setStatus(newStatus);
         personnelRepository.save(p);
-        historyRepository.save(h);
+        helper.openHistory(p, newStatus, now, allocated, expectedEnd);
         log.info("Personnel {} status -> {}", id, newStatus);
         return mapper.toResponse(p);
-    }
-
-    private void closeCurrentHistory(Personnel p) {
-        historyRepository.findByPersonnelIdAndEndTimestampIsNull(p.getId())
-                .ifPresent(h -> {
-                    LocalDateTime now = LocalDateTime.now();
-                    h.setEndTimestamp(now);
-                    h.setActualDuration(Duration.between(h.getStartTimestamp(), now));
-                    historyRepository.save(h);
-                });
     }
 
     @Override
     @Transactional
     public void delete(UUID id, UUID farmId) {
-        Personnel p = load(id, farmId);
+        Personnel p = helper.load(id, farmId);
         User user = authRepository.findById(p.getUserId())
                 .orElseThrow(() -> new BusinessException("Linked user not found"));
 
@@ -210,7 +181,7 @@ public class PersonnelServiceImpl implements PersonnelService {
     @Override
     @Transactional(readOnly = true)
     public List<PersonnelStatusHistoryResponse> getStatusHistory(UUID id, UUID farmId) {
-        load(id, farmId);
+        helper.load(id, farmId);
         return historyRepository.findByPersonnelIdOrderByStartTimestampDesc(id)
                 .stream().map(mapper::toHistoryResponse).toList();
     }
@@ -218,30 +189,105 @@ public class PersonnelServiceImpl implements PersonnelService {
     @Override
     @Transactional
     public PersonnelResponse uploadPicture(UUID id, UUID farmId, MultipartFile file) {
-        Personnel p = load(id, farmId);
-        if (p.getProfilePicturePath() != null) {
-            fileStorageService.delete(p.getProfilePicturePath());
-        }
+        Personnel p = helper.load(id, farmId);
+        String oldPath = p.getProfilePicturePath();
+
         String stored = fileStorageService.storeFile(file);
         p.setProfilePicturePath(stored);
-        return mapper.toResponse(personnelRepository.save(p));
-    }
+        personnelRepository.save(p);
 
-    private Personnel load(UUID id, UUID farmId) {
-        return personnelRepository.findByIdAndFarmIdLive(id, farmId)
-                .orElseThrow(() -> new PersonnelNotFoundException(
-                        "Personnel not found with ID: " + id));
+        if (oldPath != null) {
+            try {
+                fileStorageService.delete(oldPath);
+            } catch (Exception e) {
+                log.warn("Failed to delete previous picture {} for personnel {}: {}",
+                        oldPath, id, e.getMessage());
+            }
+        }
+        return mapper.toResponse(p);
     }
 
     @Override
     @Transactional
     public void deletePicture(UUID id, UUID farmId) {
-        Personnel p = load(id, farmId);
-        if (p.getProfilePicturePath() != null) {
-            fileStorageService.delete(p.getProfilePicturePath());
-            p.setProfilePicturePath(null);
-            personnelRepository.save(p);
-            log.info("Personnel {} profile picture deleted", id);
+        Personnel p = helper.load(id, farmId);
+        String path = p.getProfilePicturePath();
+        String thumb = p.getProfilePictureThumbnailPath();
+
+        p.setProfilePicturePath(null);
+        p.setProfilePictureThumbnailPath(null);
+        personnelRepository.save(p);
+
+        if (path != null) {
+            try {
+                fileStorageService.delete(path);
+            } catch (Exception e) {
+                log.warn("Failed to delete picture {} for personnel {}: {}",
+                        path, id, e.getMessage());
+            }
         }
+        if (thumb != null) {
+            try {
+                fileStorageService.delete(thumb);
+            } catch (Exception e) {
+                log.warn("Failed to delete thumbnail {} for personnel {}: {}",
+                        thumb, id, e.getMessage());
+            }
+        }
+        log.info("Personnel {} profile pictures cleared", id);
+    }
+
+    @Override
+    @Transactional
+    public void reactivateExpired(LocalDateTime now) {
+        List<Personnel> expired = personnelRepository.findExpiredByStatusIn(
+                now, List.of(PersonnelStatus.ON_LEAVE, PersonnelStatus.SUSPENDED));
+        if (expired.isEmpty()) return;
+
+        for (Personnel p : expired) {
+            helper.closeCurrentHistory(p, now);
+            p.setStatus(PersonnelStatus.ACTIVE);
+            p.setStatusExpiration(null);
+            p.setSuspensionDuration(null);
+            p.setStatusChangeTimestamp(now);
+            personnelRepository.save(p);
+            helper.openHistory(p, PersonnelStatus.ACTIVE, now, null, null);
+        }
+        log.info("Auto-reactivated {} personnel", expired.size());
+    }
+
+    @Override
+    @Transactional
+    public void purgeTerminated(LocalDateTime now) {
+        LocalDateTime cutoff = now.minusHours(72);
+        personnelRepository.findTerminatedBefore(PersonnelStatus.TERMINATED, cutoff)
+                .forEach(p -> {
+                    try {
+                        if (p.getProfilePicturePath() != null) {
+                            try {
+                                fileStorageService.delete(p.getProfilePicturePath());
+                            } catch (Exception e) {
+                                log.warn("Failed to delete picture {} for personnel {}: {}",
+                                        p.getProfilePicturePath(), p.getId(), e.getMessage());
+                            }
+                        }
+                        if (p.getProfilePictureThumbnailPath() != null) {
+                            try {
+                                fileStorageService.delete(p.getProfilePictureThumbnailPath());
+                            } catch (Exception e) {
+                                log.warn("Failed to delete thumbnail {} for personnel {}: {}",
+                                        p.getProfilePictureThumbnailPath(), p.getId(), e.getMessage());
+                            }
+                        }
+
+                        taskRepository.deleteByPersonnelId(p.getId());
+                        salaryRepository.deleteByPersonnelId(p.getId());
+                        historyRepository.deleteByPersonnelId(p.getId());
+                        personnelRepository.delete(p);
+                        log.info("Purged terminated personnel {} and cleaned up files", p.getId());
+                    } catch (Exception e) {
+                        log.error("Purge failed for personnel {}: {}", p.getId(), e.getMessage());
+                    }
+                });
     }
 }

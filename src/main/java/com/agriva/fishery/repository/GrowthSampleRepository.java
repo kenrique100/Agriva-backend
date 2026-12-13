@@ -23,20 +23,12 @@ public interface GrowthSampleRepository extends JpaRepository<GrowthSample, UUID
     @Query("SELECT g FROM GrowthSample g WHERE g.farmId = :farmId")
     Page<GrowthSample> findByFarmId(@Param("farmId") UUID farmId, Pageable pageable);
 
-    @Query("SELECT g FROM GrowthSample g WHERE g.pondId = :pondId " +
-            "ORDER BY g.sampledAt DESC, g.createdAt DESC")
-    List<GrowthSample> findLatestByPondId(@Param("pondId") UUID pondId, Pageable pageable);
-
     @Query("SELECT g FROM GrowthSample g WHERE g.pondId = :pondId AND g.species = :species " +
             "ORDER BY g.sampledAt DESC, g.createdAt DESC")
     List<GrowthSample> findLatestByPondIdAndSpecies(
             @Param("pondId") UUID pondId,
             @Param("species") String species,
             Pageable pageable);
-
-    default Optional<GrowthSample> findTopByPondIdOrderBySampledAtDesc(UUID pondId) {
-        return findLatestByPondId(pondId, Pageable.ofSize(1)).stream().findFirst();
-    }
 
     @Query("SELECT MAX(g.sampledAt) FROM GrowthSample g " +
             "WHERE g.pondId = :pondId AND LOWER(g.species) = LOWER(:species)")

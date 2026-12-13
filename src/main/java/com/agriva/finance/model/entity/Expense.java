@@ -1,19 +1,20 @@
 package com.agriva.finance.model.entity;
 
-import com.agriva.shared.models.enums.Currency;
 import com.agriva.finance.model.enums.ExpenseCategory;
 import com.agriva.shared.models.entity.AuditableEntity;
+import com.agriva.shared.models.enums.Currency;
 import jakarta.persistence.*;
 import lombok.*;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.UUID;
 
 @Entity
 @Table(name = "expense")
-@Data
-@EqualsAndHashCode(callSuper = true)
+@Getter
+@Setter
 @Builder
 @NoArgsConstructor
 @AllArgsConstructor
@@ -86,5 +87,21 @@ public class Expense extends AuditableEntity {
         this.dueBalance = (expectedAmount != null && amountPaid != null)
                 ? expectedAmount.subtract(amountPaid)
                 : BigDecimal.ZERO;
+    }
+
+    public void markDeleted(LocalDateTime now) {
+        setDeletedAt(now);
+    }
+
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) return true;
+        if (!(o instanceof Expense other)) return false;
+        return id != null && id.equals(other.id);
+    }
+
+    @Override
+    public int hashCode() {
+        return getClass().hashCode();
     }
 }

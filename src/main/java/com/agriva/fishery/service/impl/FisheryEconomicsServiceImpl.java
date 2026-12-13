@@ -56,12 +56,9 @@ public class FisheryEconomicsServiceImpl implements FisheryEconomicsService {
 
         FisheryEconomicsResponse.FisheryEconomicsResponseBuilder b =
                 FisheryEconomicsResponse.builder()
-                        .pondId(pond.getId())
-                        .pondName(pond.getName())
-                        .from(from)
-                        .to(to);
+                        .pondId(pond.getId()).pondName(pond.getName())
+                        .from(from).to(to);
 
-        // Harvest
         List<Harvest> harvests = harvestRepository
                 .findByFarmWithFilters(farmId, pondId, from, to, Pageable.unpaged())
                 .getContent();
@@ -74,25 +71,20 @@ public class FisheryEconomicsServiceImpl implements FisheryEconomicsService {
         b.harvestedCount(harvestedCount);
         b.harvestedKg(harvestedKg);
 
-        // Income linked to the pond
         BigDecimal incomeTotal = Optional.ofNullable(
                         incomeRepository.sumAmountReceivedByFarmAndPondInRange(farmId, pondId, from, to))
                 .orElse(BigDecimal.ZERO);
-        long incomeRecords =
-                incomeRepository.countByFarmAndPondInRange(farmId, pondId, from, to);
+        long incomeRecords = incomeRepository.countByFarmAndPondInRange(farmId, pondId, from, to);
         b.incomeTotal(incomeTotal);
         b.incomeRecords(incomeRecords);
 
-        // Expense linked to the pond
         BigDecimal expenseTotal = Optional.ofNullable(
                         expenseRepository.sumAmountPaidByFarmAndPondInRange(farmId, pondId, from, to))
                 .orElse(BigDecimal.ZERO);
-        long expenseRecords =
-                expenseRepository.countByFarmAndPondInRange(farmId, pondId, from, to);
+        long expenseRecords = expenseRepository.countByFarmAndPondInRange(farmId, pondId, from, to);
         b.expenseTotal(expenseTotal);
         b.expenseRecords(expenseRecords);
 
-        // Feed consumed (kg) for the pond, costed at average farm feed cost/kg
         BigDecimal feedKg = Optional.ofNullable(
                         feedingEventRepository.sumQuantityKgInRange(
                                 farmId, ConsumerType.FISHERY, pondId, from, to))
@@ -104,7 +96,26 @@ public class FisheryEconomicsServiceImpl implements FisheryEconomicsService {
         b.feedKg(feedKg);
         b.feedCost(feedCost);
 
-        // P&L
+        String incomeCurrency = incomeRepository
+                .findFirstCurrencyForFarmAndPond(farmId, pondId).orElse(null);
+        String expenseCurrency = expenseRepository
+                .findFirstCurrencyForFarmAndPond(farmId, pondId).orElse(null);
+        String reportingCurrency = incomeCurrency != null ? incomeCurrency : expenseCurrency;
+        b.currency(reportingCurrency);
+
+        boolean mixed = incomeCurrency != null && expenseCurrency != null
+                && !incomeCurrency.equals(expenseCurrency);
+
+        if (mixed) {
+            b.mixedCurrency(true);
+            b.note("Income and expenses are recorded in different currencies ("
+                    + incomeCurrency + " vs " + expenseCurrency
+                    + "). Combined profit and cost-per-kg are not computed.");
+            log.info("Economics for pond {} is mixed-currency ({} vs {}) — skipping combined totals",
+                    pondId, incomeCurrency, expenseCurrency);
+            return b.build();
+        }
+
         BigDecimal totalCost = expenseTotal.add(feedCost).setScale(SCALE, RoundingMode.HALF_UP);
         BigDecimal profit = incomeTotal.subtract(totalCost).setScale(SCALE, RoundingMode.HALF_UP);
         b.totalCost(totalCost);
@@ -114,28 +125,17 @@ public class FisheryEconomicsServiceImpl implements FisheryEconomicsService {
             b.costPerKgHarvested(totalCost.divide(harvestedKg, SCALE, RoundingMode.HALF_UP));
         }
 
-        String currency = firstNonNull(
-                incomeRepository.findFirstCurrencyForFarmAndPond(farmId, pondId).orElse(null),
-                expenseRepository.findFirstCurrencyForFarmAndPond(farmId, pondId).orElse(null));
-        b.currency(currency);
-
         if (feedKg.signum() == 0 && harvestedKg.signum() == 0
                 && incomeTotal.signum() == 0 && expenseTotal.signum() == 0) {
             b.note("No activity recorded for this pond in the selected range");
         } else if (avgCostPerKg.signum() == 0 && feedKg.signum() > 0) {
-            b.note("Feed cost is not included because no production batches carry a "
-                    + "cost-per-kg in the range");
+            b.note("Feed cost not included: no production batches carry a cost-per-kg in the range");
         }
 
         log.info("Economics computed for pond {} farm {} ({}..{}): harvest={} kg, "
                         + "income={}, expense={}, feedKg={}, feedCost={}, profit={}",
                 pondId, farmId, from, to, harvestedKg,
                 incomeTotal, expenseTotal, feedKg, feedCost, profit);
-
         return b.build();
-    }
-
-    private static String firstNonNull(String a, String b) {
-        return a != null ? a : b;
     }
 }

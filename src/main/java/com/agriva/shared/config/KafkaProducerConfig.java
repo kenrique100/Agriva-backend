@@ -17,20 +17,6 @@ import java.util.Map;
 @Configuration
 public class KafkaProducerConfig {
 
-    /**
-     * The single source of truth for bootstrap servers.
-     * <p>
-     * In tests, {@code @ServiceConnection} publishes a
-     * KafkaConnectionDetails bean whose getBootstrapServers() is the
-     * Testcontainers URL (e.g. localhost:32471).
-     * <p>
-     * In production, Spring Boot's KafkaAutoConfiguration publishes a
-     * PropertiesKafkaConnectionDetails bean whose getBootstrapServers()
-     * comes from spring.kafka.bootstrap-servers.
-     * <p>
-     * Using this bean — instead of KafkaProperties — is correct in both
-     * environments.
-     */
     private final KafkaConnectionDetails kafkaConnectionDetails;
 
     public KafkaProducerConfig(KafkaConnectionDetails kafkaConnectionDetails) {

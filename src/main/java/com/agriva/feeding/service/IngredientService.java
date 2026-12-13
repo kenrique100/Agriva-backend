@@ -14,6 +14,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.math.BigDecimal;
+import java.util.List;
 import java.util.UUID;
 
 public interface IngredientService {
@@ -25,6 +26,8 @@ public interface IngredientService {
                                               UUID farmId, UUID userId);
 
     Page<IngredientResponse> listIngredients(UUID farmId, Pageable pageable);
+
+    List<UUID> listIngredientIds(UUID farmId);
 
     IngredientResponse getIngredient(UUID id, UUID farmId);
 
@@ -41,15 +44,11 @@ public interface IngredientService {
 
     IngredientStatsResponse getStats(UUID farmId);
 
-
-    /** Absolute set. Records an {@code ABSOLUTE_SET} adjustment. */
     IngredientResponse adjustStock(UUID id, AdjustIngredientStockRequest request,
                                    UUID farmId, UUID userId);
 
-    /** Deduct (≤ current). Records a {@code WRITEOFF} adjustment. */
     IngredientResponse writeOffStock(UUID id, WriteOffIngredientStockRequest request,
                                      UUID farmId, UUID userId);
 
-    /** Paginated history of every adjustment recorded for this ingredient. */
     Page<IngredientStockAdjustmentResponse> listStockAdjustments(UUID id, UUID farmId, Pageable pageable);
 }

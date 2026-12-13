@@ -12,5 +12,6 @@ public record FormulationInput(
         BigDecimal targetCpValue,
         List<AvailableIngredient> availableIngredients,
         List<ManualLine> manualLines,
-        UUID formulaTemplateId
+        UUID formulaTemplateId,
+        OptimizationInput optimizationInput
 ) {}

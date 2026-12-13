@@ -25,26 +25,8 @@ public interface ExpenseRepository extends JpaRepository<Expense, UUID> {
     @Query("SELECT e FROM Expense e WHERE e.farmId = :farmId AND e.deletedAt IS NULL")
     Page<Expense> findByFarmIdLive(@Param("farmId") UUID farmId, Pageable pageable);
 
-    @Query("""
-        SELECT e FROM Expense e
-        WHERE e.farmId = :farmId
-          AND e.deletedAt IS NULL
-          AND (:cursorDate IS NULL
-               OR e.expenseDate < :cursorDate
-               OR (e.expenseDate = :cursorDate AND e.id < :cursorId))
-        ORDER BY e.expenseDate DESC, e.id DESC
-    """)
-    List<Expense> findCursorPage(
-            @Param("farmId") UUID farmId,
-            @Param("cursorDate") LocalDate cursorDate,
-            @Param("cursorId") UUID cursorId,
-            Pageable limit);
-
     @Query("SELECT e FROM Expense e WHERE e.id = :id AND e.farmId = :farmId AND e.deletedAt IS NULL")
     Optional<Expense> findByIdAndFarmIdLive(@Param("id") UUID id, @Param("farmId") UUID farmId);
-
-    @Query("SELECT e FROM Expense e WHERE e.transactionId = :txId AND e.deletedAt IS NULL")
-    List<Expense> findByTransactionIdLive(@Param("txId") UUID txId);
 
     @Query("SELECT e FROM Expense e WHERE e.transactionId IN :ids AND e.deletedAt IS NULL")
     List<Expense> findByTransactionIdInLive(@Param("ids") Collection<UUID> ids);
@@ -64,6 +46,7 @@ public interface ExpenseRepository extends JpaRepository<Expense, UUID> {
                                      @Param("receipt") String receipt);
 
     long countByFarmId(UUID farmId);
+
     long countByFarmIdAndCreatedByUserId(UUID farmId, UUID userId);
 
     @Query("SELECT SUM(e.amountPaid) FROM Expense e WHERE e.farmId = :farmId AND e.deletedAt IS NULL")
@@ -87,21 +70,6 @@ public interface ExpenseRepository extends JpaRepository<Expense, UUID> {
             "GROUP BY e.currency")
     List<Object[]> sumAmountGroupedByCurrencyAndCreatedByUserId(
             @Param("farmId") UUID farmId, @Param("userId") UUID userId);
-
-    @Query("SELECT e.createdByUserId, COUNT(e) FROM Expense e " +
-            "WHERE e.farmId = :farmId AND e.deletedAt IS NULL AND e.createdByUserId IS NOT NULL " +
-            "GROUP BY e.createdByUserId")
-    List<Object[]> countByFarmIdGroupedByCreator(@Param("farmId") UUID farmId);
-
-    @Query("SELECT e.createdByUserId, SUM(e.amountPaid) FROM Expense e " +
-            "WHERE e.farmId = :farmId AND e.deletedAt IS NULL AND e.createdByUserId IS NOT NULL " +
-            "GROUP BY e.createdByUserId")
-    List<Object[]> sumGroupedByCreator(@Param("farmId") UUID farmId);
-
-    default BigDecimal sumAmountByFarmIdOrZero(UUID farmId) {
-        BigDecimal v = sumAmountByFarmId(farmId);
-        return v == null ? BigDecimal.ZERO : v;
-    }
 
     @Query("SELECT COALESCE(SUM(e.amountPaid), 0) FROM Expense e " +
             "WHERE e.farmId = :farmId AND e.pondId = :pondId " +
@@ -166,6 +134,10 @@ public interface ExpenseRepository extends JpaRepository<Expense, UUID> {
 
     Optional<Expense> findByFarmIdAndSourceTypeAndSourceIdAndDeletedAtIsNull(UUID farmId, String sourceType, UUID sourceId);
 
-    Optional<Expense> findBySourceId(UUID sourceId);
-    Optional<Expense> findBySourceTypeAndSourceId(String sourceType, UUID sourceId);
+    @Query("SELECT e FROM Expense e WHERE e.farmId = :farmId AND e.deletedAt IS NULL")
+    List<Expense> findAllLiveByFarmId(@Param("farmId") UUID farmId);
+
+    @Query("SELECT e.transactionId, SUM(e.amountPaid) FROM Expense e " +
+            "WHERE e.transactionId IN :txIds AND e.deletedAt IS NULL GROUP BY e.transactionId")
+    List<Object[]> sumAmountByTransactionIdIn(@Param("txIds") Collection<UUID> txIds);
 }

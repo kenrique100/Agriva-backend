@@ -1,16 +1,18 @@
 package com.agriva.personnel.controller;
 
-import com.agriva.personnel.models.dto.response.PersonnelProfileResponse;
 import com.agriva.personnel.models.dto.request.PersonnelStatusUpdateRequest;
 import com.agriva.personnel.models.dto.request.PersonnelUpdateRequest;
+import com.agriva.personnel.models.dto.response.PersonnelProfileResponse;
 import com.agriva.personnel.models.dto.response.PersonnelResponse;
 import com.agriva.personnel.models.dto.response.PersonnelStatusHistoryResponse;
+import com.agriva.personnel.models.enums.PersonnelStatus;
+import com.agriva.personnel.service.PersonnelService;
 import com.agriva.shared.exception.PersonnelAccessDeniedException;
 import com.agriva.shared.models.dto.PageResponse;
-import com.agriva.personnel.models.enums.PersonnelStatus;
 import com.agriva.shared.security.AuthenticatedUser;
-import com.agriva.personnel.service.PersonnelService;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
@@ -19,6 +21,7 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -28,6 +31,7 @@ import java.util.UUID;
 @RestController
 @RequestMapping("/api/v1/personnel")
 @RequiredArgsConstructor
+@Validated
 public class PersonnelController {
 
     private final PersonnelService personnelService;
@@ -36,21 +40,18 @@ public class PersonnelController {
     @PreAuthorize("hasAnyRole('MASTER','ADMIN')")
     public ResponseEntity<PageResponse<PersonnelResponse>> list(
             @AuthenticationPrincipal AuthenticatedUser u,
-            @RequestParam(required = false) String status,
-            @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "20") int size) {
-
-        PersonnelStatus st = (status == null || status.isBlank())
-                ? null : PersonnelStatus.valueOf(status.toUpperCase());
+            @RequestParam(required = false) PersonnelStatus status,
+            @RequestParam(defaultValue = "0") @Min(0) int page,
+            @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
 
         return ResponseEntity.ok(PageResponse.of(personnelService.list(
-                u.farmId(), st,
-                PageRequest.of(page, Math.min(size, 100),
-                        Sort.by(Sort.Direction.ASC, "name")))));
+                u.farmId(), status,
+                PageRequest.of(page, size, Sort.by(Sort.Direction.ASC, "name")))));
     }
 
     @GetMapping("/me")
-    public ResponseEntity<PersonnelProfileResponse> myProfile(@AuthenticationPrincipal AuthenticatedUser u) {
+    public ResponseEntity<PersonnelProfileResponse> myProfile(
+            @AuthenticationPrincipal AuthenticatedUser u) {
         return ResponseEntity.ok(personnelService.getOwnProfile(u.userId()));
     }
 

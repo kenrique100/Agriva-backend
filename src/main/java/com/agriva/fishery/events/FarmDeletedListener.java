@@ -12,15 +12,6 @@ import org.springframework.transaction.event.TransactionalEventListener;
 
 import java.time.LocalDateTime;
 
-/**
- * Cascades farm soft-deletion to ponds.
- *
- * <p>Uses {@link TransactionalEventListener} with {@code AFTER_COMMIT} so the
- * UPDATE runs in a fresh transaction only after the farm-deletion transaction
- * has fully committed. Running it inside the farm-deletion transaction would
- * deadlock against the farm row lock (the pond UPDATE needs a shared FK lock
- * on {@code farms.id} that the outer transaction already holds).
- */
 @Component
 @RequiredArgsConstructor
 @Slf4j

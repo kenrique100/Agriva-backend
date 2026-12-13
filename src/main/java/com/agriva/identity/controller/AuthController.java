@@ -1,12 +1,13 @@
 package com.agriva.identity.controller;
 
-import com.agriva.identity.models.dto.request.*;
-import com.agriva.identity.models.dto.response.*;
-import com.agriva.shared.models.dto.MessageResponse;
 import com.agriva.farming.model.dto.response.FarmDetailsResponse;
 import com.agriva.farming.model.dto.response.FarmListResponse;
-import com.agriva.shared.security.AuthenticatedUser;
+import com.agriva.identity.models.dto.request.*;
+import com.agriva.identity.models.dto.response.*;
 import com.agriva.identity.service.AuthService;
+import com.agriva.shared.exception.BusinessException;
+import com.agriva.shared.models.dto.MessageResponse;
+import com.agriva.shared.security.AuthenticatedUser;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -55,10 +56,8 @@ public class AuthController {
     }
 
     @GetMapping("/me")
-    public ResponseEntity<AuthenticatedUserInfo> me(@AuthenticationPrincipal AuthenticatedUser principal) {
-        return ResponseEntity.ok(new AuthenticatedUserInfo(
-                principal.userId(), principal.farmId(),
-                principal.email(), principal.username(), principal.role()));
+    public ResponseEntity<AuthenticatedUserInfo> me() {
+        return ResponseEntity.ok(authService.whoAmI());
     }
 
     @PutMapping("/me")
@@ -78,7 +77,8 @@ public class AuthController {
     }
 
     @PostMapping("/logout")
-    public ResponseEntity<Void> logout(@RequestHeader(value = "Authorization", required = false) String authHeader) {
+    public ResponseEntity<Void> logout(
+            @RequestHeader(value = "Authorization", required = false) String authHeader) {
         authService.logout(authHeader);
         return ResponseEntity.noContent().build();
     }
@@ -88,19 +88,7 @@ public class AuthController {
     public ResponseEntity<UserResponse> getUserById(
             @AuthenticationPrincipal AuthenticatedUser principal,
             @PathVariable UUID userId) {
-
-        UserResponse target = authService.getUserById(userId);
-
-        boolean isAdmin         = principal.isAdmin();
-        boolean isSelf          = principal.userId().equals(userId);
-        boolean isMasterSameFarm = principal.isMaster()
-                && target.getFarmId() != null
-                && target.getFarmId().equals(principal.farmId());
-
-        if (!isAdmin && !isSelf && !isMasterSameFarm) {
-            return ResponseEntity.status(403).build();
-        }
-        return ResponseEntity.ok(target);
+        return ResponseEntity.ok(authService.getUserById(userId, principal));
     }
 
     @PostMapping("/register/sub-user")
@@ -109,12 +97,10 @@ public class AuthController {
             @AuthenticationPrincipal AuthenticatedUser principal,
             @RequestParam(name = "farmId", required = false) UUID farmId,
             @Valid @RequestBody SubUserRegisterRequest request) {
-
         UUID targetFarm = principal.isAdmin() ? farmId : principal.farmId();
         if (targetFarm == null) {
-            return ResponseEntity.badRequest().build();
+            throw new BusinessException("Farm ID is required");
         }
-
         return ResponseEntity.status(201)
                 .body(authService.registerSubUser(request, targetFarm, principal.role()));
     }
@@ -124,10 +110,9 @@ public class AuthController {
     public ResponseEntity<List<UserListResponse>> getFarmUsers(
             @AuthenticationPrincipal AuthenticatedUser principal,
             @RequestParam(name = "farmId", required = false) UUID farmId) {
-
         UUID targetFarm = principal.isAdmin() ? farmId : principal.farmId();
         if (targetFarm == null) {
-            return ResponseEntity.badRequest().build();
+            throw new BusinessException("Farm ID is required");
         }
         return ResponseEntity.ok(authService.getUsersByFarmId(targetFarm));
     }
@@ -136,6 +121,9 @@ public class AuthController {
     @PreAuthorize("hasRole('MASTER')")
     public ResponseEntity<FarmDetailsResponse> getFarmDetails(
             @AuthenticationPrincipal AuthenticatedUser principal) {
+        if (principal.farmId() == null) {
+            throw new BusinessException("No farm associated with this master");
+        }
         return ResponseEntity.ok(authService.getFarmDetails(principal.farmId()));
     }
 
@@ -163,7 +151,8 @@ public class AuthController {
             @AuthenticationPrincipal AuthenticatedUser principal,
             @Valid @RequestBody DeleteAccountRequest request) {
         authService.deleteOwnAccount(principal.userId(), request.getConfirmation());
-        return ResponseEntity.ok(new MessageResponse("Your account and all related farm data have been deleted"));
+        return ResponseEntity.ok(
+                new MessageResponse("Your account and all related farm data have been deleted"));
     }
 
     @GetMapping("/admin/all-users")

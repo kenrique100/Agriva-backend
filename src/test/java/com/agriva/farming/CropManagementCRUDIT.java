@@ -3,24 +3,24 @@ package com.agriva.farming;
 import com.agriva.TestcontainersConfiguration;
 import com.agriva.farming.model.dto.requests.*;
 import com.agriva.farming.model.dto.response.*;
+import com.agriva.farming.model.enums.ActivityType;
+import com.agriva.farming.model.enums.SoilType;
 import com.agriva.farming.repository.*;
+import com.agriva.farming.services.*;
 import com.agriva.finance.repository.ExpenseRepository;
 import com.agriva.finance.repository.IncomeRepository;
 import com.agriva.finance.repository.InvestmentRepository;
 import com.agriva.finance.repository.TransactionRepository;
+import com.agriva.identity.models.dto.request.MasterRegisterRequest;
+import com.agriva.identity.models.dto.response.AuthResponse;
 import com.agriva.identity.repository.AuthRepository;
+import com.agriva.identity.service.AuthService;
 import com.agriva.payroll.repository.SalaryPaymentRepository;
+import com.agriva.personnel.models.enums.Gender;
 import com.agriva.personnel.repository.PersonnelRepository;
 import com.agriva.personnel.repository.PersonnelStatusHistoryRepository;
 import com.agriva.shared.exception.BusinessException;
 import com.agriva.shared.exception.ResourceNotFoundException;
-import com.agriva.identity.models.dto.response.AuthResponse;
-import com.agriva.identity.models.dto.request.MasterRegisterRequest;
-import com.agriva.farming.model.enums.ActivityType;
-import com.agriva.personnel.models.enums.Gender;
-import com.agriva.farming.model.enums.SoilType;
-import com.agriva.identity.service.AuthService;
-import com.agriva.farming.services.CropManagementService;
 import com.agriva.task.repository.TaskRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -42,40 +42,30 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @Import(TestcontainersConfiguration.class)
 class CropManagementCRUDIT {
 
-    @Autowired CropManagementService cropService;
+    @Autowired FieldService fieldService;
+    @Autowired CropService cropService;
+    @Autowired CropCycleService cycleService;
+    @Autowired CropActivityService activityService;
+    @Autowired HarvestService harvestService;
     @Autowired AuthService authService;
 
-    @Autowired
-    FieldRepository fieldRepo;
-    @Autowired
-    CropRepository cropRepo;
-    @Autowired
-    CropCycleRepository cycleRepo;
-    @Autowired
-    CropActivityRepository activityRepo;
+    @Autowired FieldRepository fieldRepo;
+    @Autowired CropRepository cropRepo;
+    @Autowired CropCycleRepository cycleRepo;
+    @Autowired CropActivityRepository activityRepo;
     @Autowired HarvestRepository harvestRepo;
     @Autowired StagedCropCycleRepository stagedRepo;
 
-    @Autowired
-    SalaryPaymentRepository salaryRepository;
-    @Autowired
-    TaskRepository taskRepository;
-    @Autowired
-    PersonnelStatusHistoryRepository historyRepository;
-    @Autowired
-    PersonnelRepository personnelRepository;
-    @Autowired
-    ExpenseRepository expenseRepository;
-    @Autowired
-    InvestmentRepository investmentRepository;
-    @Autowired
-    IncomeRepository incomeRepository;
-    @Autowired
-    TransactionRepository transactionRepository;
-    @Autowired
-    AuthRepository authRepository;
-    @Autowired
-    FarmRepository farmRepository;
+    @Autowired SalaryPaymentRepository salaryRepository;
+    @Autowired TaskRepository taskRepository;
+    @Autowired PersonnelStatusHistoryRepository historyRepository;
+    @Autowired PersonnelRepository personnelRepository;
+    @Autowired ExpenseRepository expenseRepository;
+    @Autowired InvestmentRepository investmentRepository;
+    @Autowired IncomeRepository incomeRepository;
+    @Autowired TransactionRepository transactionRepository;
+    @Autowired AuthRepository authRepository;
+    @Autowired FarmRepository farmRepository;
 
     UUID farmId;
     UUID userId;
@@ -118,7 +108,7 @@ class CropManagementCRUDIT {
 
         AuthResponse master = authService.registerMaster(reg);
         farmId = master.getFarmId();
-        userId = authRepository.findByEmail("crop@test.local").orElseThrow().getId();
+        userId = authRepository.findByEmailLive("crop@test.local").orElseThrow().getId();
     }
 
     @Test
@@ -128,14 +118,14 @@ class CropManagementCRUDIT {
         req.setSizeHectares(new BigDecimal("2.50"));
         req.setSoilType(SoilType.LOAMY);
 
-        FieldResponse created = cropService.createField(req, farmId);
+        FieldResponse created = fieldService.createField(req, farmId);
 
         assertThat(created.getId()).isNotNull();
         assertThat(created.getName()).isEqualTo("North Plot");
         assertThat(created.getSizeHectares()).isEqualByComparingTo("2.50");
         assertThat(created.getSoilType()).isEqualTo(SoilType.LOAMY);
 
-        List<FieldResponse> list = cropService.getFields(farmId);
+        List<FieldResponse> list = fieldService.getFields(farmId);
         assertThat(list).hasSize(1);
         assertThat(list.get(0).getName()).isEqualTo("North Plot");
     }
@@ -144,19 +134,19 @@ class CropManagementCRUDIT {
     void createField_duplicateName_throwsBusinessException() {
         FieldRequest req = new FieldRequest();
         req.setName("Dup Field");
-        cropService.createField(req, farmId);
+        fieldService.createField(req, farmId);
 
         FieldRequest dup = new FieldRequest();
         dup.setName("Dup Field");
 
-        assertThatThrownBy(() -> cropService.createField(dup, farmId))
+        assertThatThrownBy(() -> fieldService.createField(dup, farmId))
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("already exists");
     }
 
     @Test
     void getFields_emptyFarm_returnsEmptyList() {
-        assertThat(cropService.getFields(farmId)).isEmpty();
+        assertThat(fieldService.getFields(farmId)).isEmpty();
     }
 
     @Test
@@ -197,7 +187,7 @@ class CropManagementCRUDIT {
         req.setPlantingDate(LocalDate.now());
         req.setNotes("Spring planting");
 
-        CropCycleResponse created = cropService.createCycle(req, farmId);
+        CropCycleResponse created = cycleService.createCycle(req, farmId);
 
         assertThat(created.getId()).isNotNull();
         assertThat(created.getFieldId()).isEqualTo(field.getId());
@@ -219,7 +209,7 @@ class CropManagementCRUDIT {
         req.setCropId(crop.getId());
         req.setPlantingDate(LocalDate.now());
 
-        assertThatThrownBy(() -> cropService.createCycle(req, farmId))
+        assertThatThrownBy(() -> cycleService.createCycle(req, farmId))
                 .isInstanceOf(ResourceNotFoundException.class)
                 .hasMessageContaining("Field not found");
     }
@@ -233,14 +223,14 @@ class CropManagementCRUDIT {
         req.setCropId(UUID.randomUUID());
         req.setPlantingDate(LocalDate.now());
 
-        assertThatThrownBy(() -> cropService.createCycle(req, farmId))
+        assertThatThrownBy(() -> cycleService.createCycle(req, farmId))
                 .isInstanceOf(ResourceNotFoundException.class)
                 .hasMessageContaining("Crop not found");
     }
 
     @Test
     void getCycle_notFound_throws() {
-        assertThatThrownBy(() -> cropService.getCycle(UUID.randomUUID(), farmId))
+        assertThatThrownBy(() -> cycleService.getCycle(UUID.randomUUID(), farmId))
                 .isInstanceOf(ResourceNotFoundException.class)
                 .hasMessageContaining("Crop cycle not found");
     }
@@ -250,7 +240,7 @@ class CropManagementCRUDIT {
         createCycle("Field A", "Maize", 90);
         createCycle("Field B", "Tomato", 60);
 
-        List<CropCycleResponse> cycles = cropService.getCycles(farmId);
+        List<CropCycleResponse> cycles = cycleService.getCycles(farmId);
         assertThat(cycles).hasSize(2);
         assertThat(cycles).extracting(CropCycleResponse::getCropName)
                 .containsExactlyInAnyOrder("Maize", "Tomato");
@@ -265,7 +255,7 @@ class CropManagementCRUDIT {
         req.setActivityDate(LocalDate.now());
         req.setNotes("NPK applied at 50kg/ha");
 
-        CropActivityResponse created = cropService.logActivity(
+        CropActivityResponse created = activityService.logActivity(
                 cycle.getId(), req, farmId, userId);
 
         assertThat(created.getId()).isNotNull();
@@ -282,14 +272,14 @@ class CropManagementCRUDIT {
         CropActivityRequest older = new CropActivityRequest();
         older.setActivityType(ActivityType.IRRIGATION);
         older.setActivityDate(LocalDate.now().minusDays(3));
-        cropService.logActivity(cycle.getId(), older, farmId, userId);
+        activityService.logActivity(cycle.getId(), older, farmId, userId);
 
         CropActivityRequest newer = new CropActivityRequest();
         newer.setActivityType(ActivityType.WEEDING);
         newer.setActivityDate(LocalDate.now());
-        cropService.logActivity(cycle.getId(), newer, farmId, userId);
+        activityService.logActivity(cycle.getId(), newer, farmId, userId);
 
-        List<CropActivityResponse> list = cropService.getActivities(cycle.getId(), farmId);
+        List<CropActivityResponse> list = activityService.getActivities(cycle.getId(), farmId);
         assertThat(list).hasSize(2);
         assertThat(list.get(0).getActivityType()).isEqualTo("WEEDING");
         assertThat(list.get(1).getActivityType()).isEqualTo("IRRIGATION");
@@ -305,7 +295,7 @@ class CropManagementCRUDIT {
         req.setUnit("KG");
         req.setQualityGrade("Grade A");
 
-        HarvestResponse harvest = cropService.logHarvest(cycle.getId(), req, farmId);
+        HarvestResponse harvest = harvestService.logHarvest(cycle.getId(), req, farmId);
 
         assertThat(harvest.getId()).isNotNull();
         assertThat(harvest.getCropCycleId()).isEqualTo(cycle.getId());
@@ -313,7 +303,7 @@ class CropManagementCRUDIT {
         assertThat(harvest.getUnit()).isEqualTo("KG");
         assertThat(harvest.getQualityGrade()).isEqualTo("Grade A");
 
-        CropCycleResponse reloaded = cropService.getCycle(cycle.getId(), farmId);
+        CropCycleResponse reloaded = cycleService.getCycle(cycle.getId(), farmId);
         assertThat(reloaded.getStatus()).isEqualTo("HARVESTED");
         assertThat(reloaded.getActualHarvestDate()).isEqualTo(LocalDate.now());
     }
@@ -322,7 +312,7 @@ class CropManagementCRUDIT {
         FieldRequest req = new FieldRequest();
         req.setName(name);
         req.setSizeHectares(new BigDecimal("1.00"));
-        return cropService.createField(req, farmId);
+        return fieldService.createField(req, farmId);
     }
 
     private CropResponse createCrop(String name, int daysToHarvest) {
@@ -339,6 +329,6 @@ class CropManagementCRUDIT {
         req.setFieldId(field.getId());
         req.setCropId(crop.getId());
         req.setPlantingDate(LocalDate.now());
-        return cropService.createCycle(req, farmId);
+        return cycleService.createCycle(req, farmId);
     }
 }

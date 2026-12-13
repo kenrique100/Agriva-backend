@@ -22,20 +22,6 @@ import org.springframework.web.filter.OncePerRequestFilter;
 import java.io.IOException;
 import java.time.Duration;
 
-/**
- * Per-JVM rate limiter using a bounded Caffeine cache (evicts idle buckets,
- * hard memory cap) — see audit A5.
- * <p>
- * For horizontal scaling, swap the cache for bucket4j-redis. The identity
- * resolution and Rule shape stay the same.
- * <p>
- * CLIENT IP RESOLUTION:
- *   clientIp() delegates to TrustedProxyResolver, which only trusts
- *   X-Forwarded-For / X-Real-IP when the direct peer is in a configured
- *   trusted-proxy CIDR range (agriva.security.proxy.trusted-cidrs). This
- *   prevents an attacker from spoofing X-Forwarded-For to bypass the
- *   login / register / forgot-password limits.
- */
 @Component
 @Order(Ordered.HIGHEST_PRECEDENCE + 10)
 public class RateLimitFilter extends OncePerRequestFilter {

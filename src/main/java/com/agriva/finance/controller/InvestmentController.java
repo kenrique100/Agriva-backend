@@ -1,10 +1,11 @@
 package com.agriva.finance.controller;
 
-import com.agriva.shared.models.dto.PageResponse;
 import com.agriva.finance.model.dto.request.InvestmentRequest;
 import com.agriva.finance.model.dto.response.InvestmentResponse;
-import com.agriva.shared.security.AuthenticatedUser;
 import com.agriva.finance.service.InvestmentService;
+import com.agriva.finance.utils.FinancePaginationValidator;
+import com.agriva.shared.models.dto.PageResponse;
+import com.agriva.shared.security.AuthenticatedUser;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.PageRequest;
@@ -26,6 +27,7 @@ public class InvestmentController {
     private static final Set<String> SORTABLE = Set.of("investmentDate", "amount", "createdAt");
 
     private final InvestmentService investmentService;
+    private final FinancePaginationValidator paginationValidator;
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
@@ -42,15 +44,17 @@ public class InvestmentController {
     public ResponseEntity<PageResponse<InvestmentResponse>> list(
             @AuthenticationPrincipal AuthenticatedUser u,
             @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "10") int size, // Default size 10
+            @RequestParam(defaultValue = "10") int size,
             @RequestParam(defaultValue = "investmentDate,desc") String sort) {
-        return ResponseEntity.ok(PageResponse.of(investmentService.listInvestments(
-                u.farmId(),
-                // RESTRICTED TO MAX 10 RECORDS PER PAGE
-                PageRequest.of(page, Math.min(size, 10), parseSort(sort)))));
+        String[] parts = sort.split(",");
+        Sort.Direction dir = (parts.length > 1 && parts[1].equalsIgnoreCase("asc"))
+                ? Sort.Direction.ASC : Sort.Direction.DESC;
+        PageRequest pr = paginationValidator.validate(page, size, Sort.by(dir, parts[0]), SORTABLE, parts[0]);
+        return ResponseEntity.ok(PageResponse.of(investmentService.listInvestments(u.farmId(), pr)));
     }
 
     @GetMapping("/active")
+    @PreAuthorize("hasAnyRole('MASTER','ADMIN')")
     public ResponseEntity<InvestmentResponse> getActive(@AuthenticationPrincipal AuthenticatedUser u) {
         InvestmentResponse active = investmentService.getActive(u.farmId());
         return active == null ? ResponseEntity.noContent().build() : ResponseEntity.ok(active);
@@ -97,15 +101,5 @@ public class InvestmentController {
             @AuthenticationPrincipal AuthenticatedUser u,
             @PathVariable UUID id) {
         return ResponseEntity.ok(investmentService.deactivate(id, u.farmId()));
-    }
-
-    private Sort parseSort(String sort) {
-        String[] parts = sort.split(",");
-        if (!SORTABLE.contains(parts[0])) {
-            throw new IllegalArgumentException("Invalid sort field: " + parts[0]);
-        }
-        Sort.Direction dir = (parts.length > 1 && parts[1].equalsIgnoreCase("asc"))
-                ? Sort.Direction.ASC : Sort.Direction.DESC;
-        return Sort.by(dir, parts[0]);
     }
 }

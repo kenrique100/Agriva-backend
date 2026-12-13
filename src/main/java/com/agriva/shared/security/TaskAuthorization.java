@@ -26,6 +26,9 @@ public class TaskAuthorization {
 
         Personnel own = personnelRepository.findByUserIdLive(principal.userId())
                 .orElse(null);
-        return own != null && own.getId().equals(task.getPersonnelId());
+        return own != null
+                && own.getId().equals(task.getPersonnelId())
+                && principal.farmId() != null
+                && principal.farmId().equals(own.getFarmId());
     }
 }

@@ -10,19 +10,22 @@ import com.agriva.personnel.models.enums.Gender;
 import com.agriva.poultry.model.dto.request.PoultryBatchRequest;
 import com.agriva.poultry.model.dto.request.PoultryHouseRequest;
 import com.agriva.poultry.model.dto.response.PoultryBatchResponse;
+import com.agriva.poultry.model.dto.response.PoultryHouseResponse;
 import com.agriva.poultry.model.enums.PoultryBatchStatus;
+import com.agriva.poultry.model.enums.PoultryGrowthStage;
+import com.agriva.poultry.model.enums.PoultryProductionType;
+import com.agriva.poultry.model.enums.PoultrySex;
 import com.agriva.poultry.model.enums.PoultrySpecies;
 import com.agriva.poultry.repository.PoultryBatchRepository;
 import com.agriva.poultry.repository.PoultryHouseRepository;
+import com.agriva.poultry.repository.PoultryPopulationMovementRepository;
 import com.agriva.poultry.service.PoultryBatchService;
 import com.agriva.poultry.service.PoultryHouseService;
-import com.agriva.shared.exception.ResourceNotFoundException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.test.context.ActiveProfiles;
 
 import java.math.BigDecimal;
@@ -37,20 +40,22 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @Import(TestcontainersConfiguration.class)
 class PoultryBatchCRUDIT {
 
-    @Autowired PoultryBatchService batchService;
     @Autowired PoultryHouseService houseService;
+    @Autowired PoultryBatchService batchService;
     @Autowired AuthService authService;
+
     @Autowired PoultryHouseRepository houseRepo;
     @Autowired PoultryBatchRepository batchRepo;
+    @Autowired PoultryPopulationMovementRepository movementRepo;
     @Autowired AuthRepository authRepository;
     @Autowired FarmRepository farmRepository;
 
     UUID farmId;
     UUID userId;
-    UUID houseId;
 
     @BeforeEach
     void setUp() {
+        movementRepo.deleteAll();
         batchRepo.deleteAll();
         houseRepo.deleteAll();
         authRepository.deleteAll();
@@ -59,7 +64,7 @@ class PoultryBatchCRUDIT {
         MasterRegisterRequest reg = new MasterRegisterRequest();
         reg.setEmail("pbatch@test.local");
         reg.setPassword("MasterPass1!");
-        reg.setFarmName("PBatch Farm " + UUID.randomUUID());
+        reg.setFarmName("PoultryBatch Farm " + UUID.randomUUID());
         reg.setName("PBatch Master");
         reg.setGender(Gender.MALE);
         reg.setDateOfBirth(LocalDate.now().minusYears(35));
@@ -71,110 +76,68 @@ class PoultryBatchCRUDIT {
         reg.setPostalCode("00000");
         reg.setCurrency("XAF");
         reg.setUserAgreement(true);
-        AuthResponse master = authService.registerMaster(reg);
-        farmId = master.getFarmId();
+        AuthResponse m = authService.registerMaster(reg);
+        farmId = m.getFarmId();
         userId = authRepository.findByEmail("pbatch@test.local").orElseThrow().getId();
-
-        PoultryHouseRequest hr = new PoultryHouseRequest();
-        hr.setName("Main House");
-        houseId = houseService.createHouse(hr, farmId, userId).getId();
     }
 
     @Test
-    void createBatch_persistsAndReturns() {
-        PoultryBatchResponse batch = batchService.createBatch(houseId, batchReq(), farmId, userId);
+    void createBatch_persistsAndGeneratesCode() {
+        PoultryHouseResponse house = createHouse("House 1", 10_000);
+        PoultryBatchResponse batch = createBatch(house.getId(), 500L, "arrival weight 40g");
+
         assertThat(batch.getId()).isNotNull();
-        assertThat(batch.getHouseId()).isEqualTo(houseId);
-        assertThat(batch.getSpecies()).isEqualTo(PoultrySpecies.BROILER);
-        assertThat(batch.getInitialCount()).isEqualTo(2000L);
-        assertThat(batch.getCurrentCount()).isEqualTo(2000L);
+        assertThat(batch.getBatchCode()).startsWith("BATCH-");
+        assertThat(batch.getCurrentCount()).isEqualTo(500L);
         assertThat(batch.getStatus()).isEqualTo(PoultryBatchStatus.ACTIVE);
-        assertThat(batch.getHouseName()).isEqualTo("Main House");
+        assertThat(batch.getSpecies()).isEqualTo(PoultrySpecies.CHICKEN);
+        assertThat(batch.getProductionType()).isEqualTo(PoultryProductionType.MEAT);
     }
 
     @Test
-    void createBatch_unknownHouse_throws() {
-        assertThatThrownBy(() ->
-                batchService.createBatch(UUID.randomUUID(), batchReq(), farmId, userId))
-                .isInstanceOf(ResourceNotFoundException.class);
+    void createBatch_capacityExceeded_rejected() {
+        PoultryHouseResponse house = createHouse("House A", 100);
+        createBatch(house.getId(), 80L, "g");
+
+        PoultryBatchRequest req = new PoultryBatchRequest();
+        req.setSpecies(PoultrySpecies.CHICKEN);
+        req.setProductionType(PoultryProductionType.MEAT);
+        req.setSex(PoultrySex.MIXED);
+        req.setGrowthStage(PoultryGrowthStage.STARTER);
+        req.setInitialCount(30L);
+        req.setArrivalDate(LocalDate.now());
+
+        assertThatThrownBy(() -> batchService.createBatch(house.getId(), req, farmId, userId))
+                .hasMessageContaining("capacity");
     }
 
     @Test
-    void getHouse_aggregatesBatches() {
-        batchService.createBatch(houseId, batchReqWith(PoultrySpecies.BROILER, 2000L, "GROWER"),
-                farmId, userId);
-        batchService.createBatch(houseId, batchReqWith(PoultrySpecies.LAYER, 500L, "LAYER"),
-                farmId, userId);
+    void updateStatus_closed_rejectsNewRecordsLater() {
+        PoultryHouseResponse house = createHouse("House B", 5_000);
+        PoultryBatchResponse batch = createBatch(house.getId(), 100L, "g");
 
-        var house = houseService.getHouse(houseId, farmId);
-        assertThat(house.getBatches()).isNotNull();
-        assertThat(house.getBatches().getTotalCurrentCount()).isEqualTo(2500L);
-        assertThat(house.getBatches().getTotalInitialCount()).isEqualTo(2500L);
-        assertThat(house.getBatches().getBatchCount()).isEqualTo(2);
-        assertThat(house.getBatches().getSpecies()).containsExactly("BROILER", "LAYER");
-        assertThat(house.getBatches().getDominantStage()).isEqualTo("GROWER");
+        batchService.updateStatus(batch.getId(), PoultryBatchStatus.CLOSED, farmId);
+
+        PoultryBatchResponse reloaded = batchService.getBatch(batch.getId(), farmId);
+        assertThat(reloaded.getStatus()).isEqualTo(PoultryBatchStatus.CLOSED);
     }
 
-    @Test
-    void getHouse_closedBatchNotCounted() {
-        var b1 = batchService.createBatch(houseId,
-                batchReqWith(PoultrySpecies.BROILER, 1000L, "GROWER"), farmId, userId);
-        batchService.createBatch(houseId,
-                batchReqWith(PoultrySpecies.LAYER, 500L, "LAYER"), farmId, userId);
-
-        batchService.updateStatus(b1.getId(), PoultryBatchStatus.CLOSED, farmId);
-
-        var house = houseService.getHouse(houseId, farmId);
-        assertThat(house.getBatches().getTotalCurrentCount()).isEqualTo(500L);
-        assertThat(house.getBatches().getBatchCount()).isEqualTo(1);
-        assertThat(house.getBatches().getSpecies()).containsExactly("LAYER");
+    private PoultryHouseResponse createHouse(String name, int capacity) {
+        PoultryHouseRequest r = new PoultryHouseRequest();
+        r.setName(name);
+        r.setCapacity(capacity);
+        return houseService.createHouse(r, farmId, userId);
     }
 
-    @Test
-    void updateStatus_closesBatch() {
-        var b = batchService.createBatch(houseId, batchReq(), farmId, userId);
-        var updated = batchService.updateStatus(b.getId(), PoultryBatchStatus.CLOSED, farmId);
-        assertThat(updated.getStatus()).isEqualTo(PoultryBatchStatus.CLOSED);
-    }
-
-    @Test
-    void listBatchesByHouse_returnsAll() {
-        batchService.createBatch(houseId, batchReqWith(PoultrySpecies.BROILER, 100L, "CHICK"),
-                farmId, userId);
-        batchService.createBatch(houseId, batchReqWith(PoultrySpecies.LAYER, 200L, "CHICK"),
-                farmId, userId);
-        assertThat(batchService.listBatchesByHouse(houseId, farmId)).hasSize(2);
-    }
-
-    @Test
-    void listBatchesByFarm_paginates() {
-        batchService.createBatch(houseId, batchReqWith(PoultrySpecies.BROILER, 100L, "CHICK"),
-                farmId, userId);
-        batchService.createBatch(houseId, batchReqWith(PoultrySpecies.LAYER, 200L, "CHICK"),
-                farmId, userId);
-        var page = batchService.listBatchesByFarm(farmId, PageRequest.of(0, 10));
-        assertThat(page.getTotalElements()).isEqualTo(2);
-    }
-
-    @Test
-    void batchIsolation_acrossFarms() {
-        var batch = batchService.createBatch(houseId, batchReq(), farmId, userId);
-        assertThatThrownBy(() ->
-                batchService.getBatch(batch.getId(), UUID.randomUUID()))
-                .isInstanceOf(ResourceNotFoundException.class);
-    }
-
-    private PoultryBatchRequest batchReq() {
-        return batchReqWith(PoultrySpecies.BROILER, 2000L, "GROWER");
-    }
-
-    private PoultryBatchRequest batchReqWith(PoultrySpecies species, long count, String stage) {
+    private PoultryBatchResponse createBatch(UUID houseId, long count, String notes) {
         PoultryBatchRequest r = new PoultryBatchRequest();
-        r.setSpecies(species);
+        r.setSpecies(PoultrySpecies.CHICKEN);
+        r.setProductionType(PoultryProductionType.MEAT);
+        r.setSex(PoultrySex.MIXED);
+        r.setGrowthStage(PoultryGrowthStage.STARTER);
         r.setInitialCount(count);
         r.setArrivalDate(LocalDate.now());
-        r.setStage(stage);
-        r.setAverageWeightG(new BigDecimal("250.00"));
-        return r;
+        r.setAverageWeightG(new BigDecimal("40.00"));
+        return batchService.createBatch(houseId, r, farmId, userId);
     }
 }

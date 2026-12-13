@@ -9,6 +9,8 @@ import org.springframework.stereotype.Component;
 @Component
 public class PersonnelMapper {
 
+    private static final String FILE_BASE_URL = "/api/v1/files/";
+
     public PersonnelResponse toResponse(Personnel p) {
         return new PersonnelResponse(
                 p.getId(),
@@ -23,9 +25,9 @@ public class PersonnelMapper {
                 p.getDepartment(),
                 p.getDateOfEmployment(),
                 p.getProfilePicturePath() != null
-                        ? "/api/v1/files/" + p.getProfilePicturePath() : null,
+                        ? FILE_BASE_URL + p.getProfilePicturePath() : null,
                 p.getProfilePictureThumbnailPath() != null
-                        ? "/api/v1/files/" + p.getProfilePictureThumbnailPath() : null,
+                        ? FILE_BASE_URL + p.getProfilePictureThumbnailPath() : null,
                 p.getTotalHoursWorkedLast30Days(),
                 p.getStatus(),
                 p.getStatusChangeTimestamp(),

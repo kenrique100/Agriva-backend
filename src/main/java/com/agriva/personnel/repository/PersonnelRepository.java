@@ -1,5 +1,6 @@
 package com.agriva.personnel.repository;
 
+
 import com.agriva.personnel.models.entity.Personnel;
 import com.agriva.personnel.models.enums.PersonnelStatus;
 import org.springframework.data.domain.Page;
@@ -28,7 +29,6 @@ public interface PersonnelRepository extends JpaRepository<Personnel, UUID> {
     @Query("SELECT p FROM Personnel p WHERE p.status = :status AND p.deletedAt IS NULL")
     List<Personnel> findByStatusLive(@Param("status") PersonnelStatus status);
 
-
     boolean existsByFarmIdAndNationalId(UUID farmId, String nationalId);
     boolean existsByFarmIdAndNationalIdAndIdNot(UUID farmId, String nationalId, UUID id);
     boolean existsByFarmIdAndProfilePicturePath(UUID farmId, String profilePicturePath);
@@ -37,10 +37,15 @@ public interface PersonnelRepository extends JpaRepository<Personnel, UUID> {
 
     long countByFarmId(UUID farmId);
 
-    List<Personnel> findByStatusExpirationBeforeAndStatusIn(LocalDateTime now,
-                                                            List<PersonnelStatus> statuses);
-    List<Personnel> findByStatusAndTerminationTimestampBefore(PersonnelStatus status,
-                                                              LocalDateTime cutoff);
+    @Query("SELECT p FROM Personnel p WHERE p.statusExpiration < :now " +
+            "AND p.status IN :statuses AND p.deletedAt IS NULL")
+    List<Personnel> findExpiredByStatusIn(@Param("now") LocalDateTime now,
+                                          @Param("statuses") List<PersonnelStatus> statuses);
+
+    @Query("SELECT p FROM Personnel p WHERE p.status = :status " +
+            "AND p.terminationTimestamp < :cutoff AND p.deletedAt IS NULL")
+    List<Personnel> findTerminatedBefore(@Param("status") PersonnelStatus status,
+                                         @Param("cutoff") LocalDateTime cutoff);
 
     void deleteByUserId(UUID userId);
 
@@ -67,6 +72,9 @@ public interface PersonnelRepository extends JpaRepository<Personnel, UUID> {
             + "AND p.deletedAt IS NULL")
     Optional<Personnel> findByIdAndFarmIdLive(@Param("id") UUID id,
                                               @Param("farmId") UUID farmId);
+
+    @Query("SELECT p FROM Personnel p WHERE p.id = :id AND p.deletedAt IS NULL")
+    Optional<Personnel> findByIdLive(@Param("id") UUID id);
 
     @Query("SELECT p FROM Personnel p WHERE p.userId = :userId AND p.deletedAt IS NULL")
     Optional<Personnel> findByUserIdLive(@Param("userId") UUID userId);
@@ -108,8 +116,8 @@ public interface PersonnelRepository extends JpaRepository<Personnel, UUID> {
            p.workingDaysCount = 0,
            p.lastProductivityResetDate = :resetDate
      WHERE p.deletedAt IS NULL
-       AND p.isFarmOwner = false
-       AND p.status = com.agriva.personnel.models.enums.PersonnelStatus.ACTIVE
+       AND (p.isFarmOwner IS NULL OR p.isFarmOwner = FALSE)
+       AND p.status = com.agriva.personnel.enums.PersonnelStatus.ACTIVE
 """)
     int bulkResetProductivity(@Param("resetDate") LocalDate resetDate);
 }

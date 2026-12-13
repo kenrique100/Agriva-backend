@@ -48,7 +48,6 @@ public class SecurityConfig {
     private final RequestIdFilter requestIdFilter;
     private final TrustedProxyResolver proxyResolver;
 
-    // Inject both implementations
     private final RedisIpBlacklistService redisIpBlacklistService;
     private final CaffeineIpBlacklistService caffeineIpBlacklistService;
 
@@ -72,10 +71,6 @@ public class SecurityConfig {
         this.caffeineIpBlacklistService = caffeineIpBlacklistService;
     }
 
-    /**
-     * Manually select the correct bean based on the property.
-     * This prevents Spring startup failures if the property is missing.
-     */
     @Bean
     @Primary
     public IpBlacklistService ipBlacklistService() {
@@ -135,11 +130,13 @@ public class SecurityConfig {
                         .hasAnyRole("MASTER", "ADMIN")
                         .anyRequest().authenticated()
                 )
-                // Chain order: RequestId → IpBlacklist → RateLimit → JwtAuth
+                // Chain order: RequestId → IpBlacklist → JwtAuth → RateLimit
+                //  intentionally runs *after* JwtAuth so that authenticated
+                // requests can be throttled per-user (SecurityContext is populated).
                 .addFilterBefore(requestIdFilter, UsernamePasswordAuthenticationFilter.class)
                 .addFilterAfter(ipBlacklistFilter, RequestIdFilter.class)
-                .addFilterAfter(rateLimitFilter, IpBlacklistFilter.class)
-                .addFilterBefore(jwtAuthFilter, UsernamePasswordAuthenticationFilter.class);
+                .addFilterAfter(jwtAuthFilter, IpBlacklistFilter.class)
+                .addFilterAfter(rateLimitFilter, JwtAuthFilter.class);
 
         return http.build();
     }

@@ -18,7 +18,7 @@ public class PersonnelLookupAdapter implements PersonnelLookupPort {
 
     @Override
     public Optional<PersonnelInfo> findById(UUID personnelId) {
-        return repo.findById(personnelId).map(this::toInfo);
+        return repo.findByIdLive(personnelId).map(this::toInfo);
     }
 
     @Override

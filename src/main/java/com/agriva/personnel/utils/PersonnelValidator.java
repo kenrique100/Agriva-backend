@@ -1,13 +1,13 @@
 package com.agriva.personnel.utils;
 
-import com.agriva.shared.exception.BusinessException;
-import com.agriva.shared.exception.InvalidPersonnelStatusException;
 import com.agriva.personnel.models.dto.request.PersonnelStatusUpdateRequest;
 import com.agriva.personnel.models.dto.request.PersonnelUpdateRequest;
 import com.agriva.personnel.models.entity.Personnel;
 import com.agriva.personnel.models.enums.Department;
 import com.agriva.personnel.models.enums.PersonnelStatus;
 import com.agriva.personnel.repository.PersonnelRepository;
+import com.agriva.shared.exception.BusinessException;
+import com.agriva.shared.exception.InvalidPersonnelStatusException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
@@ -18,6 +18,8 @@ import java.time.Period;
 @Component
 @RequiredArgsConstructor
 public class PersonnelValidator {
+
+    private static final Duration MAX_SUSPENSION = Duration.ofDays(30);
 
     private final PersonnelRepository personnelRepository;
 
@@ -64,7 +66,7 @@ public class PersonnelValidator {
                 if (d == null || d.isZero() || d.isNegative()) {
                     throw new BusinessException("Suspension duration must be positive");
                 }
-                if (d.toDays() > 30) {
+                if (d.compareTo(MAX_SUSPENSION) > 0) {
                     throw new BusinessException("Suspension cannot exceed 30 days");
                 }
             }

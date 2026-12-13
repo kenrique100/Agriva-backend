@@ -1,6 +1,7 @@
 package com.agriva.feeding.model.dto.request;
 
 import com.agriva.feeding.calculator.FormulationMode;
+import com.agriva.feeding.port.ConsumerType;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
 import lombok.Data;
@@ -33,6 +34,14 @@ public class FormulationRequest {
         private UUID formulaTemplateId;
 
         private UUID forecastId;
+
+        private ConsumerType consumerType;
+
+        @Size(max = 30)
+        private String productionType;
+
+        @Size(max = 30)
+        private String growthStage;
 
         @Valid
         private List<Line> lines;
