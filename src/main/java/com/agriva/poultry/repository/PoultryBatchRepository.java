@@ -1,6 +1,7 @@
 package com.agriva.poultry.repository;
 
 import com.agriva.poultry.model.entity.PoultryBatch;
+import com.agriva.poultry.model.enums.PoultryBatchStatus;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -41,5 +42,8 @@ public interface PoultryBatchRepository extends JpaRepository<PoultryBatch, UUID
     Optional<PoultryBatch> findFirstByFarmIdAndBatchCodeStartingWithOrderByBatchCodeDesc(
             UUID farmId, String prefix);
 
-    Optional<PoultryBatch> findByFarmIdAndBatchCode(UUID farmId, String batchCode);
+    @Query("SELECT COALESCE(SUM(b.currentCount), 0) FROM PoultryBatch b " +
+            "WHERE b.houseId = :houseId AND b.status = :status")
+    long sumPopulationByHouseAndStatus(@Param("houseId") UUID houseId,
+                                       @Param("status") PoultryBatchStatus status);
 }

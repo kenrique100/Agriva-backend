@@ -17,6 +17,9 @@ import com.agriva.personnel.models.enums.Gender;
 import com.agriva.poultry.model.dto.request.PoultryBatchRequest;
 import com.agriva.poultry.model.dto.request.PoultryHouseRequest;
 import com.agriva.poultry.model.dto.response.PoultryHouseResponse;
+import com.agriva.poultry.model.enums.PoultryGrowthStage;
+import com.agriva.poultry.model.enums.PoultryProductionType;
+import com.agriva.poultry.model.enums.PoultrySex;
 import com.agriva.poultry.model.enums.PoultrySpecies;
 import com.agriva.poultry.repository.PoultryBatchRepository;
 import com.agriva.poultry.repository.PoultryHouseRepository;
@@ -170,21 +173,18 @@ class PoultryFeedConsumptionIT {
                 .isInstanceOf(com.agriva.shared.exception.ConsumerNotFoundInDomainException.class);
     }
 
-    /**
-     * Every DR-8a consumption test exercises BROILER, so the species is fixed
-     * inside the helper. (Previously the parameter was uniform at every call
-     * site, which triggered a redundant-parameter warning.)
-     */
     private UUID createHouseWithBatch(String name, long count) {
         PoultryHouseRequest hr = new PoultryHouseRequest();
         hr.setName(name);
         PoultryHouseResponse house = houseService.createHouse(hr, farmId, userId);
 
         PoultryBatchRequest br = new PoultryBatchRequest();
-        br.setSpecies(PoultrySpecies.BROILER);
+        br.setSpecies(PoultrySpecies.CHICKEN);
+        br.setProductionType(PoultryProductionType.MEAT);
+        br.setSex(PoultrySex.MIXED);
+        br.setGrowthStage(PoultryGrowthStage.GROWER);
         br.setInitialCount(count);
         br.setArrivalDate(LocalDate.now());
-        br.setStage("GROWER");
         batchService.createBatch(house.getId(), br, farmId, userId);
 
         return house.getId();
@@ -203,7 +203,7 @@ class PoultryFeedConsumptionIT {
 
         FormulationRequest fr = new FormulationRequest();
         fr.setName("Feed source " + UUID.randomUUID());
-        fr.setTargetSpecies("BROILER");
+        fr.setTargetSpecies("CHICKEN");
         fr.setMode(FormulationMode.CUSTOM);
         FormulationRequest.Line line = new FormulationRequest.Line();
         line.setIngredientId(ing.getId());

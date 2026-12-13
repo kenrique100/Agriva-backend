@@ -22,6 +22,7 @@ import java.util.stream.Collectors;
 public class DefaultFeedFormulationCalculator implements FeedFormulationCalculator {
 
     private static final String ALGORITHM_VERSION = "agriva-default-v1";
+    private static final String OPTIMIZER_ALGORITHM_VERSION = "agriva-multi-nutrient-optimizer-v1";
     private static final BigDecimal FALLBACK_LIQUID_DENSITY = new BigDecimal("0.90");
     private static final BigDecimal HUNDRED = BigDecimal.valueOf(100);
     private static final int SCALE = 4;
@@ -29,6 +30,8 @@ public class DefaultFeedFormulationCalculator implements FeedFormulationCalculat
     private final FormulationTemplateRepository templateRepository;
     private final FormulationTemplateLineRepository templateLineRepository;
     private final FormulationCpCalculator cpCalculator;
+    private final FeedFormulationOptimizer optimizer;
+    private final FeedOptimizerAdapter optimizerAdapter;
 
     @Override
     public String algorithmVersion() {
@@ -49,6 +52,65 @@ public class DefaultFeedFormulationCalculator implements FeedFormulationCalculat
     }
 
     private FormulationResult calculateAutomatic(FormulationInput input) {
+        if (input.optimizationInput() != null) {
+            return calculateOptimized(input.optimizationInput());
+        }
+        return calculateFromTemplate(input);
+    }
+
+    private FormulationResult calculateOptimized(OptimizationInput optimizationInput) {
+        OptimizationResult result = optimizer.optimize(optimizationInput);
+        if (!result.feasible()) {
+            throw new BusinessException(
+                    "Formulation optimizer could not produce a valid recipe: "
+                            + result.infeasibilityReason());
+        }
+        FormulationResult kgResult = optimizerAdapter.toFormulationResult(result);
+        return convertKgResultToStockUnits(kgResult, optimizationInput);
+    }
+
+    private FormulationResult convertKgResultToStockUnits(FormulationResult kgResult,
+                                                          OptimizationInput optimizationInput) {
+        Map<UUID, OptimizationInput.Candidate> byId = optimizationInput.candidates().stream()
+                .collect(Collectors.toMap(OptimizationInput.Candidate::ingredientId, c -> c));
+
+        List<FormulationLineResult> lines = new ArrayList<>(kgResult.lines().size());
+        for (FormulationLineResult lr : kgResult.lines()) {
+            OptimizationInput.Candidate candidate = byId.get(lr.ingredientId());
+            if (candidate == null) {
+                throw new ResourceNotFoundException(
+                        "Optimizer returned an unknown ingredientId: " + lr.ingredientId());
+            }
+            BigDecimal qtyKg = lr.quantityInStockUnit();
+            BigDecimal costPerKg = lr.unitCost();
+            BigDecimal stockQty;
+            BigDecimal stockCost;
+            if ("L".equalsIgnoreCase(candidate.unit()) && candidate.densityKgPerL() != null
+                    && candidate.densityKgPerL().signum() > 0) {
+                stockQty = qtyKg.divide(candidate.densityKgPerL(), SCALE, RoundingMode.HALF_UP);
+                stockCost = costPerKg == null ? null
+                        : costPerKg.multiply(candidate.densityKgPerL())
+                          .setScale(SCALE, RoundingMode.HALF_UP);
+            } else {
+                stockQty = qtyKg;
+                stockCost = costPerKg;
+            }
+            lines.add(new FormulationLineResult(
+                    lr.ingredientId(),
+                    stockQty,
+                    lr.percentage(),
+                    stockCost));
+        }
+
+        return new FormulationResult(
+                lines,
+                kgResult.totalKg(),
+                kgResult.totalCost(),
+                kgResult.nutrientSummary(),
+                OPTIMIZER_ALGORITHM_VERSION);
+    }
+
+    private FormulationResult calculateFromTemplate(FormulationInput input) {
         if (input.targetQuantityKg() == null
                 || input.targetQuantityKg().compareTo(BigDecimal.ZERO) <= 0) {
             throw new BusinessException("targetQuantityKg is required for ALGORITHM mode");
@@ -122,7 +184,7 @@ public class DefaultFeedFormulationCalculator implements FeedFormulationCalculat
         BigDecimal averageCp = cpCalculator.weightedAverageCp(cpLines);
         Map<String, BigDecimal> nutrients = Map.of("crudeProteinPct", averageCp);
 
-        log.info("ALGORITHM formulation computed: template={} species={} lines={} "
+        log.info("ALGORITHM formulation computed via template: template={} species={} lines={} "
                         + "totalKg={} avgCp={}%",
                 template.getName(), input.targetSpecies(), lines.size(), totalKg, averageCp);
 
@@ -235,7 +297,7 @@ public class DefaultFeedFormulationCalculator implements FeedFormulationCalculat
     private BigDecimal toStockUnit(BigDecimal weightKg,
                                    String stockUnit,
                                    BigDecimal densityKgPerL) {
-        if (stockUnit != null && "L".equalsIgnoreCase(stockUnit)) {
+        if ("L".equalsIgnoreCase(stockUnit)) {
             BigDecimal density = (densityKgPerL != null && densityKgPerL.signum() > 0)
                     ? densityKgPerL
                     : FALLBACK_LIQUID_DENSITY;

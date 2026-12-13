@@ -19,7 +19,6 @@ public class FormulationTemplate extends AuditableEntity {
     @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;
 
-    /** NULL = system template (shipped with Agriva, shared across farms). */
     @Column(name = "farm_id")
     private UUID farmId;
 
@@ -35,8 +34,4 @@ public class FormulationTemplate extends AuditableEntity {
     @Version
     @Column(nullable = false)
     private Long version;
-
-    public boolean isSystemTemplate() {
-        return farmId == null;
-    }
 }

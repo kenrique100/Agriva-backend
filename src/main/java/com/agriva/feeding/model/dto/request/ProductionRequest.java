@@ -28,4 +28,7 @@ public class ProductionRequest {
 
     @Size(max = 100)
     private String idempotencyKey;
+
+    @Future(message = "Expiry date must be in the future")
+    private LocalDate expiryDate;
 }

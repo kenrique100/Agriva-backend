@@ -1,5 +1,6 @@
 package com.agriva.feeding.model.entity;
 
+import com.agriva.shared.models.entity.StagedSubmission;
 import com.agriva.shared.models.enums.StagedStatus;
 import jakarta.persistence.*;
 import lombok.*;
@@ -14,7 +15,7 @@ import java.util.UUID;
 @Builder
 @NoArgsConstructor
 @AllArgsConstructor
-public class StagedFeedingFormulation {
+public class StagedFeedingFormulation implements StagedSubmission {
 
     @Id
     @Column(name = "id", nullable = false, updatable = false)

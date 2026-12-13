@@ -1,9 +1,11 @@
 package com.agriva.feeding.service.impl;
 
-import com.agriva.feeding.kafka.producer.FeedIngredientProducer;
+import com.agriva.feeding.kafka.submission.FeedSubmissionEvent;
+import com.agriva.feeding.kafka.submission.FeedSubmissionPublisher;
+import com.agriva.feeding.kafka.submission.FeedSubmissionType;
 import com.agriva.feeding.mapper.IngredientMapper;
+import com.agriva.feeding.mapper.IngredientStockAdjustmentMapper;
 import com.agriva.feeding.model.dto.request.AdjustIngredientStockRequest;
-import com.agriva.feeding.model.dto.request.FeedIngredientSubmissionEvent;
 import com.agriva.feeding.model.dto.request.IngredientRequest;
 import com.agriva.feeding.model.dto.request.IngredientStockReplenishRequest;
 import com.agriva.feeding.model.dto.request.IngredientSubmissionPayload;
@@ -14,7 +16,9 @@ import com.agriva.feeding.model.dto.response.IngredientStockAdjustmentResponse;
 import com.agriva.feeding.model.entity.Ingredient;
 import com.agriva.feeding.model.entity.IngredientStock;
 import com.agriva.feeding.model.entity.IngredientStockAdjustment;
+import com.agriva.feeding.model.entity.IngredientStockLot;
 import com.agriva.feeding.model.entity.StagedFeedingIngredient;
+import com.agriva.feeding.model.enums.IngredientStockMovementType;
 import com.agriva.feeding.model.enums.IngredientUnit;
 import com.agriva.feeding.model.enums.StockAdjustmentType;
 import com.agriva.feeding.repository.IngredientRepository;
@@ -22,13 +26,16 @@ import com.agriva.feeding.repository.IngredientStockAdjustmentRepository;
 import com.agriva.feeding.repository.IngredientStockRepository;
 import com.agriva.feeding.repository.StagedFeedingIngredientRepository;
 import com.agriva.feeding.service.IngredientService;
+import com.agriva.feeding.service.IngredientStockLotService;
+import com.agriva.feeding.utils.FeedExpenseHelper;
+import com.agriva.feeding.utils.FeedJsonSerializer;
 import com.agriva.feeding.utils.IngredientExcelParser;
+import com.agriva.finance.api.FinancePostingPort;
 import com.agriva.shared.exception.BusinessException;
 import com.agriva.shared.exception.ResourceNotFoundException;
 import com.agriva.shared.models.dto.BatchStatusResponse;
 import com.agriva.shared.models.dto.BatchUploadResponse;
 import com.agriva.shared.utils.BatchParsedRow;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
@@ -53,14 +60,20 @@ import java.util.stream.Collectors;
 @Slf4j
 public class IngredientServiceImpl implements IngredientService {
 
+    private static final String ADJUST_LOT_PREFIX = "ADJUST-";
+
     private final IngredientRepository ingredientRepository;
     private final IngredientStockRepository stockRepository;
     private final IngredientStockAdjustmentRepository adjustmentRepo;
     private final StagedFeedingIngredientRepository stagedRepo;
+    private final IngredientStockLotService ingredientStockLotService;
     private final IngredientMapper mapper;
+    private final IngredientStockAdjustmentMapper adjustmentMapper;
     private final IngredientExcelParser excelParser;
-    private final FeedIngredientProducer producer;
-    private final ObjectMapper objectMapper;
+    private final FeedSubmissionPublisher producer;
+    private final FeedJsonSerializer jsonSerializer;
+    private final FinancePostingPort financePostingPort;
+    private final FeedExpenseHelper feedExpenseHelper;
 
     @Override
     @Transactional
@@ -103,10 +116,8 @@ public class IngredientServiceImpl implements IngredientService {
 
             if (request.getUnit() != null && ing.getUnit() != request.getUnit()) {
                 log.warn("Ingredient '{}' already exists on farm {} with unit {}. "
-                                + "Bulk row requested unit {} — unit change is IGNORED here to "
-                                + "protect existing stock. Use PUT /ingredients/{} to change unit "
-                                + "(requires zero stock).",
-                        request.getName(), farmId, ing.getUnit(), request.getUnit(), ing.getId());
+                                + "Bulk row requested unit {} — unit change is IGNORED here.",
+                        request.getName(), farmId, ing.getUnit(), request.getUnit());
             }
 
             boolean changed = false;
@@ -136,11 +147,6 @@ public class IngredientServiceImpl implements IngredientService {
             }
             if (changed) {
                 ingredientRepository.save(ing);
-                log.info("Bulk-merge updated ingredient {} ('{}') fields on farm {} (by={})",
-                        ing.getId(), ing.getName(), farmId, userId);
-            } else {
-                log.info("Ingredient '{}' already exists on farm {} — merging stock only",
-                        request.getName(), farmId);
             }
         } else {
             IngredientResponse created = createIngredient(request, farmId, userId);
@@ -154,8 +160,10 @@ public class IngredientServiceImpl implements IngredientService {
         }
 
         Ingredient ingredient = ingredientRepository.findByIdAndFarmIdLive(ingredientId, farmId)
-                .orElseThrow(() -> new ResourceNotFoundException("Ingredient not found after creation/merge"));
-        IngredientStock stock = stockRepository.findByFarmIdAndIngredientId(farmId, ingredientId).orElse(null);
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Ingredient not found after creation/merge"));
+        IngredientStock stock = stockRepository
+                .findByFarmIdAndIngredientId(farmId, ingredientId).orElse(null);
         return mapper.toResponse(ingredient, stock);
     }
 
@@ -174,6 +182,14 @@ public class IngredientServiceImpl implements IngredientService {
                 .collect(Collectors.toMap(IngredientStock::getIngredientId, s -> s, (a, b) -> a));
 
         return page.map(i -> mapper.toResponse(i, stockById.get(i.getId())));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<UUID> listIngredientIds(UUID farmId) {
+        return ingredientRepository.findAllByFarmIdLive(farmId).stream()
+                .map(Ingredient::getId)
+                .toList();
     }
 
     @Override
@@ -248,10 +264,150 @@ public class IngredientServiceImpl implements IngredientService {
 
         stock.setQuantityOnHand(newQty);
         stock.setLastReplenishedAt(LocalDateTime.now());
-
         IngredientStock saved = stockRepository.save(stock);
+
+        IngredientStockLot lot = ingredientStockLotService.receiveLot(
+                farmId,
+                id,
+                "ADHOC-" + UUID.randomUUID().toString().substring(0, 8),
+                request.getQuantity(),
+                ingredient.getUnit(),
+                null,
+                null,
+                request.getSupplierOverride() != null
+                        ? request.getSupplierOverride() : ingredient.getSupplier(),
+                request.getUnitCostOverride() != null
+                        ? request.getUnitCostOverride() : ingredient.getCostPerUnit(),
+                "STOCK_REPLENISH",
+                null,
+                userId);
+
+        if (request.isBookAsExpense()) {
+            var cmd = feedExpenseHelper.buildIngredientPurchaseCommand(
+                    ingredient, request, farmId, userId, lot.getId());
+            var result = financePostingPort.postExpense(cmd);
+            if (result.status() != com.agriva.finance.api.FinancePostingPort.PostingResult.Status.BOOKED
+                    && result.status() != com.agriva.finance.api.FinancePostingPort.PostingResult.Status.ALREADY_BOOKED) {
+                throw new BusinessException(
+                        "Finance rejected ingredient purchase: " + result.status()
+                                + " — ingredient receipt rolled back");
+            }
+            ingredientStockLotService.bindExpense(lot.getId(), result.id(), "BOOKED");
+            log.info("Booked ingredient purchase expense {} ({} {} of '{}') by user {}",
+                    result.id(), request.getQuantity(), ingredient.getUnit(),
+                    ingredient.getName(), userId);
+        }
+
         log.info("Replenished {} {} of ingredient {} for farm {} (new total {}, by={})",
                 request.getQuantity(), ingredient.getUnit(), id, farmId, newQty, userId);
+
+        return mapper.toResponse(ingredient, saved);
+    }
+
+    @Override
+    @Transactional
+    public IngredientResponse adjustStock(UUID id, AdjustIngredientStockRequest request,
+                                          UUID farmId, UUID userId) {
+        Ingredient ingredient = loadIngredient(id, farmId);
+
+        IngredientStock stock = stockRepository
+                .findByFarmIdAndIngredientIdForUpdate(farmId, id)
+                .orElseGet(() -> IngredientStock.builder()
+                        .farmId(farmId)
+                        .ingredientId(id)
+                        .unit(ingredient.getUnit())
+                        .quantityOnHand(BigDecimal.ZERO)
+                        .build());
+
+        assertVersionMatches(stock.getVersion(), request.getExpectedVersion());
+
+        BigDecimal previous = stock.getQuantityOnHand() == null
+                ? BigDecimal.ZERO : stock.getQuantityOnHand();
+        BigDecimal target = request.getQuantityOnHand();
+        BigDecimal delta = target.subtract(previous);
+
+        stock.setQuantityOnHand(target);
+        stock.setLastReplenishedAt(LocalDateTime.now());
+        IngredientStock saved = stockRepository.save(stock);
+
+        if (delta.signum() > 0) {
+            ingredientStockLotService.receiveLot(
+                    farmId,
+                    id,
+                    ADJUST_LOT_PREFIX + UUID.randomUUID().toString().substring(0, 8),
+                    delta,
+                    ingredient.getUnit(),
+                    null,
+                    null,
+                    null,
+                    ingredient.getCostPerUnit(),
+                    IngredientStockMovementType.ADJUSTMENT_IN,
+                    "STOCK_ADJUSTMENT",
+                    null,
+                    userId);
+        } else if (delta.signum() < 0) {
+            ingredientStockLotService.consumeFifo(
+                    farmId,
+                    id,
+                    delta.abs(),
+                    IngredientStockMovementType.ADJUSTMENT_OUT,
+                    "STOCK_ADJUSTMENT",
+                    null,
+                    userId);
+        }
+
+        recordAdjustment(farmId, ingredient, previous, target,
+                StockAdjustmentType.ABSOLUTE_SET, request.getReason(), userId);
+
+        log.info("Ingredient {} stock SET {} -> {} {} on farm {} (reason='{}', by={})",
+                id, previous, target, ingredient.getUnit(),
+                farmId, request.getReason(), userId);
+
+        return mapper.toResponse(ingredient, saved);
+    }
+
+    @Override
+    @Transactional
+    public IngredientResponse writeOffStock(UUID id, WriteOffIngredientStockRequest request,
+                                            UUID farmId, UUID userId) {
+        Ingredient ingredient = loadIngredient(id, farmId);
+
+        IngredientStock stock = stockRepository
+                .findByFarmIdAndIngredientIdForUpdate(farmId, id)
+                .orElseThrow(() -> new BusinessException(
+                        "Cannot write off: ingredient '" + ingredient.getName()
+                                + "' has no stock record on this farm"));
+
+        assertVersionMatches(stock.getVersion(), request.getExpectedVersion());
+
+        BigDecimal previous = stock.getQuantityOnHand() == null
+                ? BigDecimal.ZERO : stock.getQuantityOnHand();
+        if (previous.compareTo(request.getQuantity()) < 0) {
+            throw new BusinessException(
+                    "Cannot write off " + request.getQuantity() + " " + ingredient.getUnit()
+                            + " — only " + previous + " " + ingredient.getUnit()
+                            + " on hand for ingredient '" + ingredient.getName() + "'");
+        }
+        BigDecimal target = previous.subtract(request.getQuantity());
+
+        stock.setQuantityOnHand(target);
+        IngredientStock saved = stockRepository.save(stock);
+
+        ingredientStockLotService.consumeFifo(
+                farmId,
+                id,
+                request.getQuantity(),
+                IngredientStockMovementType.WASTE,
+                "STOCK_WRITEOFF",
+                null,
+                userId);
+
+        recordAdjustment(farmId, ingredient, previous, target,
+                StockAdjustmentType.WRITEOFF, request.getReason(), userId);
+
+        log.info("Ingredient {} stock WRITE-OFF {} -> {} {} on farm {} (reason='{}', by={})",
+                id, previous, target, ingredient.getUnit(),
+                farmId, request.getReason(), userId);
 
         return mapper.toResponse(ingredient, saved);
     }
@@ -276,85 +432,13 @@ public class IngredientServiceImpl implements IngredientService {
     }
 
     @Override
-    @Transactional
-    public IngredientResponse adjustStock(UUID id, AdjustIngredientStockRequest request,
-                                          UUID farmId, UUID userId) {
-        Ingredient ingredient = loadIngredient(id, farmId);
-
-        IngredientStock stock = stockRepository
-                .findByFarmIdAndIngredientIdForUpdate(farmId, id)
-                .orElseGet(() -> IngredientStock.builder()
-                        .farmId(farmId)
-                        .ingredientId(id)
-                        .unit(ingredient.getUnit())
-                        .quantityOnHand(BigDecimal.ZERO)
-                        .build());
-
-        assertVersionMatches(stock.getVersion(), request.getExpectedVersion(), "stock");
-
-        BigDecimal previous = stock.getQuantityOnHand() == null
-                ? BigDecimal.ZERO : stock.getQuantityOnHand();
-        BigDecimal target = request.getQuantityOnHand();
-
-        stock.setQuantityOnHand(target);
-        stock.setLastReplenishedAt(LocalDateTime.now());
-        IngredientStock saved = stockRepository.save(stock);
-
-        recordAdjustment(farmId, ingredient, previous, target,
-                StockAdjustmentType.ABSOLUTE_SET, request.getReason(), userId);
-
-        log.info("Ingredient {} stock SET {} -> {} {} on farm {} (reason='{}', by={})",
-                id, previous, target, ingredient.getUnit(),
-                farmId, request.getReason(), userId);
-
-        return mapper.toResponse(ingredient, saved);
-    }
-
-    @Override
-    @Transactional
-    public IngredientResponse writeOffStock(UUID id, WriteOffIngredientStockRequest request,
-                                            UUID farmId, UUID userId) {
-        Ingredient ingredient = loadIngredient(id, farmId);
-
-        IngredientStock stock = stockRepository
-                .findByFarmIdAndIngredientIdForUpdate(farmId, id)
-                .orElseThrow(() -> new BusinessException(
-                        "Cannot write off: ingredient '" + ingredient.getName()
-                                + "' has no stock record on this farm"));
-
-        assertVersionMatches(stock.getVersion(), request.getExpectedVersion(), "stock");
-
-        BigDecimal previous = stock.getQuantityOnHand() == null
-                ? BigDecimal.ZERO : stock.getQuantityOnHand();
-        if (previous.compareTo(request.getQuantity()) < 0) {
-            throw new BusinessException(
-                    "Cannot write off " + request.getQuantity() + " " + ingredient.getUnit()
-                            + " — only " + previous + " " + ingredient.getUnit()
-                            + " on hand for ingredient '" + ingredient.getName() + "'");
-        }
-        BigDecimal target = previous.subtract(request.getQuantity());
-
-        stock.setQuantityOnHand(target);
-        IngredientStock saved = stockRepository.save(stock);
-
-        recordAdjustment(farmId, ingredient, previous, target,
-                StockAdjustmentType.WRITEOFF, request.getReason(), userId);
-
-        log.info("Ingredient {} stock WRITE-OFF {} -> {} {} on farm {} (reason='{}', by={})",
-                id, previous, target, ingredient.getUnit(),
-                farmId, request.getReason(), userId);
-
-        return mapper.toResponse(ingredient, saved);
-    }
-
-    @Override
     @Transactional(readOnly = true)
     public Page<IngredientStockAdjustmentResponse> listStockAdjustments(
             UUID id, UUID farmId, Pageable pageable) {
         loadIngredient(id, farmId);
         return adjustmentRepo
                 .findByFarmIdAndIngredientIdOrderByPerformedAtDesc(farmId, id, pageable)
-                .map(this::toAdjustmentResponse);
+                .map(adjustmentMapper::toResponse);
     }
 
     @Override
@@ -387,11 +471,18 @@ public class IngredientServiceImpl implements IngredientService {
 
             UUID submissionId = UUID.randomUUID();
             try {
-                String payloadJson = serialize(row.request());
-                producer.publish(new FeedIngredientSubmissionEvent(
-                        submissionId, farmId, userId, email,
-                        payloadJson, LocalDateTime.now(),
-                        batchId, row.rowNumber()));
+                String payloadJson = jsonSerializer.serializeOrThrow(
+                        row.request(), "Failed to serialize ingredient payload");
+                producer.publish(new FeedSubmissionEvent(
+                        FeedSubmissionType.INGREDIENT,
+                        submissionId,
+                        farmId,
+                        userId,
+                        email,
+                        payloadJson,
+                        LocalDateTime.now(),
+                        batchId,
+                        row.rowNumber()));
 
                 response.setQueued(response.getQueued() + 1);
                 response.getResults().add(new BatchUploadResponse.RowResult(
@@ -400,8 +491,6 @@ public class IngredientServiceImpl implements IngredientService {
                 response.setFailed(response.getFailed() + 1);
                 response.getResults().add(new BatchUploadResponse.RowResult(
                         row.rowNumber(), null, "FAILED", e.getMessage()));
-                log.warn("Bulk ingredient upload {} row {} failed: {}",
-                        batchId, row.rowNumber(), e.getMessage());
             }
         }
 
@@ -469,10 +558,10 @@ public class IngredientServiceImpl implements IngredientService {
                 .build();
     }
 
-    private static void assertVersionMatches(Long actual, Long expected, String label) {
+    private static void assertVersionMatches(Long actual, Long expected) {
         if (expected != null && !expected.equals(actual)) {
             throw new BusinessException(
-                    "The " + label + " was modified by someone else (expected version "
+                    "The stock was modified by someone else (expected version "
                             + expected + ", current " + actual + "). Reload and try again.");
         }
     }
@@ -493,33 +582,8 @@ public class IngredientServiceImpl implements IngredientService {
                 .build());
     }
 
-    private IngredientStockAdjustmentResponse toAdjustmentResponse(IngredientStockAdjustment a) {
-        return IngredientStockAdjustmentResponse.builder()
-                .id(a.getId())
-                .farmId(a.getFarmId())
-                .ingredientId(a.getIngredientId())
-                .previousQuantity(a.getPreviousQuantity())
-                .newQuantity(a.getNewQuantity())
-                .delta(a.getDelta())
-                .unit(a.getUnit())
-                .reason(a.getReason())
-                .adjustmentType(a.getAdjustmentType())
-                .performedByUserId(a.getPerformedByUserId())
-                .performedAt(a.getPerformedAt())
-                .build();
-    }
-
     private static BigDecimal round(BigDecimal v) {
         return v == null ? BigDecimal.ZERO : v.setScale(4, RoundingMode.HALF_UP);
-    }
-
-    private String serialize(Object o) {
-        try {
-            return objectMapper.writeValueAsString(o);
-        } catch (Exception e) {
-            throw new IllegalArgumentException(
-                    "Failed to serialize ingredient payload", e);
-        }
     }
 
     private Ingredient loadIngredient(UUID id, UUID farmId) {

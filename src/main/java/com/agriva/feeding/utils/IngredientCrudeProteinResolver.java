@@ -22,7 +22,6 @@ public class IngredientCrudeProteinResolver {
     private final IngredientRepository ingredientRepo;
     private final FeedCpProperties cpProperties;
 
-    /** Effective CP% keyed by ingredient id, for the given farm. */
     @Transactional(readOnly = true)
     public Map<UUID, BigDecimal> resolveByIngredientId(UUID farmId) {
         Map<String, BigDecimal> cpByName = cpProperties.asNameMap();
@@ -34,7 +33,6 @@ public class IngredientCrudeProteinResolver {
         return out;
     }
 
-    /** Effective CP% keyed by ingredient display name, for the given farm. */
     @Transactional(readOnly = true)
     public Map<String, BigDecimal> resolveByName(UUID farmId) {
         Map<String, BigDecimal> cpByName = cpProperties.asNameMap();
@@ -46,7 +44,13 @@ public class IngredientCrudeProteinResolver {
         return out;
     }
 
-    /** Config CP for an arbitrary ingredient name, independent of farm ingredients. */
+    @Transactional(readOnly = true)
+    public BigDecimal cpForIngredient(UUID ingredientId) {
+        return ingredientRepo.findById(ingredientId)
+                .map(ing -> effectiveCp(ing, cpProperties.asNameMap()))
+                .orElse(null);
+    }
+
     public BigDecimal cpForName(String name) {
         if (name == null) return null;
         return cpProperties.asNameMap().get(lower(name));

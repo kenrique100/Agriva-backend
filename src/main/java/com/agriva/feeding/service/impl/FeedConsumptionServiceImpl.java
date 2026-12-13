@@ -10,8 +10,9 @@ import com.agriva.feeding.port.ConsumerType;
 import com.agriva.feeding.port.FeedConsumerPort;
 import com.agriva.feeding.repository.FeedBatchRepository;
 import com.agriva.feeding.repository.FeedingEventRepository;
-import com.agriva.feeding.service.FarmStoreService;
 import com.agriva.feeding.service.FeedConsumptionService;
+import com.agriva.feeding.service.FeedLotService;
+import com.agriva.feeding.service.FeedStoreService;
 import com.agriva.shared.exception.BusinessException;
 import com.agriva.shared.exception.ConsumerNotFoundInDomainException;
 import com.agriva.shared.exception.InsufficientFeedStoreException;
@@ -41,7 +42,8 @@ public class FeedConsumptionServiceImpl implements FeedConsumptionService {
     private final FeedingEventRepository feedingEventRepository;
     private final FeedBatchRepository feedBatchRepository;
     private final FisheryBatchPort fisheryBatchPort;
-    private final FarmStoreService farmStoreService;
+    private final FeedStoreService feedStoreService;
+    private final FeedLotService feedLotService;
     private final FeedFeedingMapper mapper;
 
     @Value("${agriva.feeding.overfeed-threshold-percent:8.0}")
@@ -63,7 +65,6 @@ public class FeedConsumptionServiceImpl implements FeedConsumptionService {
                 .orElseThrow(() -> new ConsumerNotFoundInDomainException(
                         request.getConsumerType().name(), request.getConsumerId()));
 
-        // Stage D: empty pond guard.
         if (snapshot.headcount() == 0L) {
             throw new BusinessException(
                     "Consumer '" + snapshot.displayName()
@@ -83,17 +84,11 @@ public class FeedConsumptionServiceImpl implements FeedConsumptionService {
             }
         }
 
-        FarmFeedStore store = farmStoreService.getOrCreateForUpdate(farmId);
-
+        FarmFeedStore store = feedStoreService.getOrCreateForUpdate(farmId);
         if (store.getQuantityOnHandKg().compareTo(request.getQuantityKg()) < 0) {
             throw new InsufficientFeedStoreException(
                     request.getQuantityKg(), store.getQuantityOnHandKg(), "KG");
         }
-
-        BigDecimal newBalance = store.getQuantityOnHandKg()
-                .subtract(request.getQuantityKg());
-        store.setQuantityOnHandKg(newBalance);
-        farmStoreService.save(store);
 
         FeedingEvent event = FeedingEvent.builder()
                 .farmId(farmId)
@@ -109,17 +104,24 @@ public class FeedConsumptionServiceImpl implements FeedConsumptionService {
                 .notes(request.getNotes())
                 .createdByUserId(userId)
                 .build();
-
         FeedingEvent saved = feedingEventRepository.save(event);
+
+        List<FeedLotService.ConsumptionLine> consumed = feedLotService.consume(
+                farmId, request.getFeedBatchId(), request.getQuantityKg(), saved.getId(), userId);
+
+        // Keep the farm-store projection in sync (source of truth for legacy / untracked stock).
+        BigDecimal newBalance = store.getQuantityOnHandKg().subtract(request.getQuantityKg());
+        store.setQuantityOnHandKg(newBalance);
+        feedStoreService.save(store);
 
         List<String> warnings = buildWarnings(snapshot, request.getQuantityKg());
 
         log.info("Fed {} kg to {} {} ('{}', headcount={}); farm store now {} kg; "
-                        + "fisheryBatch={}; warnings={}",
+                        + "fisheryBatch={}; lot consumption={}; warnings={}",
                 request.getQuantityKg(), request.getConsumerType(),
                 request.getConsumerId(), snapshot.displayName(),
                 snapshot.headcount(), newBalance, request.getFisheryBatchId(),
-                warnings);
+                consumed, warnings);
 
         FeedingEventResponse resp = mapper.toResponse(saved);
         if (!warnings.isEmpty()) {
@@ -149,7 +151,6 @@ public class FeedConsumptionServiceImpl implements FeedConsumptionService {
         } else {
             page = feedingEventRepository.findByFarmId(farmId, pageable);
         }
-
         return page.map(mapper::toResponse);
     }
 
@@ -161,7 +162,6 @@ public class FeedConsumptionServiceImpl implements FeedConsumptionService {
         BigDecimal threshold = BigDecimal.valueOf(overfeedThresholdPercent)
                 .divide(BigDecimal.valueOf(100), 6, RoundingMode.HALF_UP);
         BigDecimal max = biomass.multiply(threshold);
-
         if (quantityKg.compareTo(max) > 0) {
             warnings.add(String.format(
                     "Single feeding of %s kg exceeds %.1f%% of estimated biomass (%s kg) — "

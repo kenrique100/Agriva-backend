@@ -11,7 +11,8 @@ import java.util.UUID;
 
 @Entity
 @Table(name = "poultry_weight_sample")
-@Data
+@Getter
+@Setter
 @Builder
 @NoArgsConstructor
 @AllArgsConstructor

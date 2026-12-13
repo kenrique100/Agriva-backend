@@ -200,6 +200,25 @@ public class KafkaConsumerConfig {
         return new DefaultKafkaConsumerFactory<>(props);
     }
 
+    @Bean
+    public org.springframework.kafka.core.ConsumerFactory<String, com.agriva.feeding.kafka.submission.FeedSubmissionEvent>
+    feedSubmissionConsumerFactory() {
+        java.util.Map<String, Object> props = baseProps("agriva-feeding-submission-staging-consumer");
+        props.put(org.springframework.kafka.support.serializer.JsonDeserializer.VALUE_DEFAULT_TYPE,
+                com.agriva.feeding.kafka.submission.FeedSubmissionEvent.class.getName());
+        return new org.springframework.kafka.core.DefaultKafkaConsumerFactory<>(props);
+    }
+
+    @Bean
+    public org.springframework.kafka.config.ConcurrentKafkaListenerContainerFactory<String, com.agriva.feeding.kafka.submission.FeedSubmissionEvent>
+    feedSubmissionKafkaListenerContainerFactory(DefaultErrorHandler handler) {
+        var f = new org.springframework.kafka.config.ConcurrentKafkaListenerContainerFactory<String, com.agriva.feeding.kafka.submission.FeedSubmissionEvent>();
+        f.setConsumerFactory(feedSubmissionConsumerFactory());
+        f.setConcurrency(concurrency);
+        f.setCommonErrorHandler(handler);
+        return f;
+    }
+
     private Map<String, Object> baseProps(String groupId) {
         Map<String, Object> props = new HashMap<>();
         props.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, kafkaConnectionDetails.getBootstrapServers());

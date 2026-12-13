@@ -10,12 +10,4 @@ public record ProductionSubmissionPayload(
         LocalDate productionDate,
         String notes,
         UUID forecastId
-) {
-    /** Convenience constructor for callers that don't link a forecast. */
-    public ProductionSubmissionPayload(String formulationName,
-                                       BigDecimal producedKg,
-                                       LocalDate productionDate,
-                                       String notes) {
-        this(formulationName, producedKg, productionDate, notes, null);
-    }
-}
+) {}

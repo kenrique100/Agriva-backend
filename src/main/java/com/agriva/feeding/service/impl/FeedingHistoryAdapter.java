@@ -50,20 +50,24 @@ public class FeedingHistoryAdapter implements FeedingHistoryPort {
     }
 
     private static LocalDate toLocalDate(Object o) {
-        if (o == null) return null;
-        if (o instanceof LocalDate ld) return ld;
-        if (o instanceof java.sql.Date sd) return sd.toLocalDate();
-        if (o instanceof java.util.Date ud) return new java.sql.Date(ud.getTime()).toLocalDate();
-        throw new IllegalStateException(
-                "Cannot convert value of type " + o.getClass().getName() + " to LocalDate");
+        return switch (o) {
+            case null -> null;
+            case LocalDate ld -> ld;
+            case java.sql.Date sd -> sd.toLocalDate();
+            case java.util.Date ud -> new java.sql.Date(ud.getTime()).toLocalDate();
+            default -> throw new IllegalStateException(
+                    "Cannot convert value of type " + o.getClass().getName() + " to LocalDate");
+        };
     }
 
     private static BigDecimal toBigDecimal(Object o) {
-        if (o == null) return BigDecimal.ZERO;
-        if (o instanceof BigDecimal bd) return bd;
-        if (o instanceof Number n) return new BigDecimal(n.toString());
-        throw new IllegalStateException(
-                "Cannot convert value of type " + o.getClass().getName() + " to BigDecimal");
+        return switch (o) {
+            case null -> BigDecimal.ZERO;
+            case BigDecimal bd -> bd;
+            case Number n -> new BigDecimal(n.toString());
+            default -> throw new IllegalStateException(
+                    "Cannot convert value of type " + o.getClass().getName() + " to BigDecimal");
+        };
     }
 
     private static int toInt(Object o) {

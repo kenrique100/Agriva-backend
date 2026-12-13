@@ -6,6 +6,9 @@ import com.agriva.poultry.adapter.PoultryFeedAdapter;
 import com.agriva.poultry.model.dto.request.PoultryBatchRequest;
 import com.agriva.poultry.model.dto.request.PoultryHouseRequest;
 import com.agriva.poultry.model.dto.response.PoultryHouseResponse;
+import com.agriva.poultry.model.enums.PoultryGrowthStage;
+import com.agriva.poultry.model.enums.PoultryProductionType;
+import com.agriva.poultry.model.enums.PoultrySex;
 import com.agriva.poultry.model.enums.PoultrySpecies;
 import com.agriva.poultry.service.PoultryBatchService;
 import com.agriva.poultry.service.PoultryHouseService;
@@ -32,13 +35,15 @@ class PoultryFeedConsumerPortContractIT extends FeedConsumerPortContract {
         PoultryHouseResponse house = houseService.createHouse(hr, farmId, userId);
 
         PoultryBatchRequest br = new PoultryBatchRequest();
-        br.setSpecies(PoultrySpecies.BROILER);
+        br.setSpecies(PoultrySpecies.CHICKEN);
+        br.setProductionType(PoultryProductionType.MEAT);
+        br.setSex(PoultrySex.MIXED);
+        br.setGrowthStage(PoultryGrowthStage.GROWER);
         br.setInitialCount(1000L);
         br.setArrivalDate(LocalDate.now());
-        br.setStage("GROWER");
         batchService.createBatch(house.getId(), br, farmId, userId);
 
-        String expectedDisplayName = house.getName() + " – BROILER";
+        String expectedDisplayName = house.getName() + " – CHICKEN";
         return new FeedConsumerPortContract.ConsumerFixture(
                 house.getId(), expectedDisplayName, 1000L);
     }

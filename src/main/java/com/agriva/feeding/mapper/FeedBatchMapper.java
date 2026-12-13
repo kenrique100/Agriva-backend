@@ -29,6 +29,13 @@ public class FeedBatchMapper {
                 .notes(b.getNotes())
                 .createdByUserId(b.getCreatedByUserId())
                 .createdAt(b.getCreatedAt())
+                .lotCode(b.getLotCode())
+                .remainingQuantityKg(b.getRemainingQuantityKg())
+                .reservedQuantityKg(b.getReservedQuantityKg())
+                .expiryDate(b.getExpiryDate())
+                .qualityStatus(b.getQualityStatus())
+                .storageLocation(b.getStorageLocation())
+                .productionStatus(b.getProductionStatus())
                 .build();
     }
 

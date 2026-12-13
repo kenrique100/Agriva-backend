@@ -7,6 +7,9 @@ import com.agriva.feeding.model.dto.request.WriteOffIngredientStockRequest;
 import com.agriva.feeding.model.dto.response.IngredientResponse;
 import com.agriva.feeding.model.dto.response.IngredientStatsResponse;
 import com.agriva.feeding.model.dto.response.IngredientStockAdjustmentResponse;
+import com.agriva.feeding.model.entity.IngredientApplicability;
+import com.agriva.feeding.service.IngredientApplicabilityService;
+import com.agriva.feeding.service.IngredientNutrientService;
 import com.agriva.feeding.service.IngredientService;
 import com.agriva.feeding.utils.IngredientCrudeProteinResolver;
 import com.agriva.shared.models.dto.BatchStatusResponse;
@@ -15,6 +18,7 @@ import com.agriva.shared.models.dto.PageResponse;
 import com.agriva.shared.security.AuthenticatedUser;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
@@ -26,16 +30,21 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.math.BigDecimal;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
 @RestController
 @RequestMapping("/api/v1/feeding/ingredients")
 @RequiredArgsConstructor
+@ConditionalOnProperty(name = "agriva.feeding.ingredients-enabled",
+        havingValue = "true", matchIfMissing = true)
 public class IngredientController {
 
     private final IngredientService ingredientService;
     private final IngredientCrudeProteinResolver cpResolver;
+    private final IngredientNutrientService ingredientNutrientService;
+    private final IngredientApplicabilityService ingredientApplicabilityService;
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
@@ -129,7 +138,6 @@ public class IngredientController {
                 PageRequest.of(page, Math.min(size, 100)))));
     }
 
-    @Deprecated(since = "stage-6", forRemoval = false)
     @PostMapping(value = "/bulk", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @ResponseStatus(HttpStatus.ACCEPTED)
     @PreAuthorize("hasAnyRole('MASTER','ADMIN')")
@@ -140,7 +148,6 @@ public class IngredientController {
                 ingredientService.bulkUpload(file, u.farmId(), u.userId(), u.email()));
     }
 
-    @Deprecated(since = "stage-6", forRemoval = false)
     @GetMapping("/bulk/{batchId}")
     @PreAuthorize("hasAnyRole('MASTER','ADMIN')")
     public ResponseEntity<BatchStatusResponse> bulkStatus(
@@ -161,5 +168,35 @@ public class IngredientController {
     public ResponseEntity<Map<String, BigDecimal>> cpMap(
             @AuthenticationPrincipal AuthenticatedUser u) {
         return ResponseEntity.ok(cpResolver.resolveByName(u.farmId()));
+    }
+
+    @GetMapping("/{id}/nutrients")
+    @PreAuthorize("hasAnyRole('MASTER','ADMIN')")
+    public ResponseEntity<Map<String, BigDecimal>> getNutrients(
+            @AuthenticationPrincipal AuthenticatedUser u,
+            @PathVariable UUID id) {
+        ingredientService.getIngredient(id, u.farmId());
+        return ResponseEntity.ok(
+                ingredientNutrientService.resolveForIngredient(id).entrySet().stream()
+                        .collect(java.util.stream.Collectors.toMap(
+                                e -> e.getKey().name(), Map.Entry::getValue)));
+    }
+
+    @GetMapping("/applicable")
+    @PreAuthorize("hasAnyRole('MASTER','ADMIN')")
+    public ResponseEntity<List<UUID>> getApplicable(
+            @AuthenticationPrincipal AuthenticatedUser u,
+            @RequestParam com.agriva.feeding.port.ConsumerType consumerType,
+            @RequestParam(required = false) String species,
+            @RequestParam(required = false) String productionType,
+            @RequestParam(required = false) String growthStage) {
+
+        List<UUID> all = ingredientService.listIngredientIds(u.farmId());
+        return ResponseEntity.ok(
+                ingredientApplicabilityService
+                        .findApplicable(all, consumerType, species, productionType, growthStage)
+                        .stream()
+                        .map(IngredientApplicability::getIngredientId)
+                        .toList());
     }
 }

@@ -1,8 +1,9 @@
 package com.agriva.feeding;
 
 import com.agriva.TestcontainersConfiguration;
-import com.agriva.feeding.kafka.producer.FeedIngredientProducer;
-import com.agriva.feeding.model.dto.request.FeedIngredientSubmissionEvent;
+import com.agriva.feeding.kafka.submission.FeedSubmissionEvent;
+import com.agriva.feeding.kafka.submission.FeedSubmissionPublisher;
+import com.agriva.feeding.kafka.submission.FeedSubmissionType;
 import com.agriva.feeding.model.dto.request.IngredientSubmissionPayload;
 import com.agriva.feeding.model.entity.StagedFeedingIngredient;
 import com.agriva.feeding.model.enums.IngredientUnit;
@@ -42,8 +43,7 @@ import static org.awaitility.Awaitility.await;
 @Import(TestcontainersConfiguration.class)
 @TestPropertySource(properties = {
         "agriva.feeding.ingredient.validator.cron=0 0 0 1 1 *",
-        "agriva.feeding.ingredient.validator.retry-delay-minutes=0",
-        "agriva.feeding.ingredient.consumer.immediate-processing.enabled=false"
+        "agriva.feeding.ingredient.validator.retry-delay-minutes=0"
 })
 class FeedIngredientValidatorLockIT {
 
@@ -51,7 +51,7 @@ class FeedIngredientValidatorLockIT {
 
     @Autowired StagedFeedingIngredientValidator validator;
     @Autowired DistributedLockService lockService;
-    @Autowired FeedIngredientProducer producer;
+    @Autowired FeedSubmissionPublisher publisher;
     @Autowired StagedFeedingIngredientRepository stagedRepo;
     @Autowired IngredientStockRepository stockRepo;
     @Autowired IngredientRepository ingredientRepo;
@@ -98,20 +98,17 @@ class FeedIngredientValidatorLockIT {
         StagedFeedingIngredient before = stagedRepo.findByIdOnly(submissionId).orElseThrow();
         assertThat(before.getStatus()).isEqualTo(StagedStatus.PENDING);
 
-        // Peer instance holds the lock for the duration of this block.
         lockService.runIfLocked(LOCK_KEY, Duration.ofSeconds(30), () -> {
-            validator.processStaged();   // internally tries to acquire LOCK_KEY → skips
+            validator.processStaged();
             return null;
         });
 
-        // Row must still be PENDING — the validator short-circuited on the lock.
         StagedFeedingIngredient stillPending =
                 stagedRepo.findByIdOnly(submissionId).orElseThrow();
         assertThat(stillPending.getStatus())
                 .as("validator must skip because the lock is held by a peer")
                 .isEqualTo(StagedStatus.PENDING);
 
-        // Lock is released; a second call must promote the row.
         validator.processStaged();
 
         StagedFeedingIngredient after = stagedRepo.findByIdOnly(submissionId).orElseThrow();
@@ -127,7 +124,8 @@ class FeedIngredientValidatorLockIT {
                 new BigDecimal("1000"), Currency.XAF, "Lock Supplier", null,
                 new BigDecimal("44"));
 
-        producer.publish(new FeedIngredientSubmissionEvent(
+        publisher.publish(new FeedSubmissionEvent(
+                FeedSubmissionType.INGREDIENT,
                 submissionId, farmId, userId, "lock-feed@test.local",
                 objectMapper.writeValueAsString(payload),
                 LocalDateTime.now(), null, null));

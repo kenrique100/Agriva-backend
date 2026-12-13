@@ -1,8 +1,10 @@
 package com.agriva.feeding;
 
 import com.agriva.TestcontainersConfiguration;
-import com.agriva.feeding.kafka.producer.FeedIngredientProducer;
-import com.agriva.feeding.model.dto.request.FeedIngredientSubmissionEvent;
+import com.agriva.feeding.kafka.submission.FeedSubmissionEvent;
+import com.agriva.feeding.kafka.submission.FeedSubmissionKafkaConfig;
+import com.agriva.feeding.kafka.submission.FeedSubmissionPublisher;
+import com.agriva.feeding.kafka.submission.FeedSubmissionType;
 import com.agriva.feeding.model.dto.request.IngredientSubmissionPayload;
 import com.agriva.feeding.model.entity.StagedFeedingIngredient;
 import com.agriva.feeding.model.enums.IngredientUnit;
@@ -15,7 +17,6 @@ import com.agriva.identity.models.dto.response.AuthResponse;
 import com.agriva.identity.repository.AuthRepository;
 import com.agriva.identity.service.AuthService;
 import com.agriva.personnel.models.enums.Gender;
-import com.agriva.shared.kafka.topics.FeedIngredientKafkaConfig;
 import com.agriva.shared.models.enums.Currency;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
@@ -47,13 +48,10 @@ import static org.awaitility.Awaitility.await;
 @SpringBootTest
 @ActiveProfiles("test")
 @Import(TestcontainersConfiguration.class)
-@TestPropertySource(properties = {
-        "agriva.feeding.ingredient.validator.cron=0 0 0 1 1 *",
-        "agriva.feeding.ingredient.consumer.immediate-processing.enabled=false"
-})
+@TestPropertySource(properties = "agriva.feeding.ingredient.validator.cron=0 0 0 1 1 *")
 class FeedIngredientStagingIdempotencyIT {
 
-    @Autowired FeedIngredientProducer producer;
+    @Autowired FeedSubmissionPublisher publisher;
     @Autowired StagedFeedingIngredientRepository stagedRepo;
     @Autowired IngredientStockRepository stockRepo;
     @Autowired IngredientRepository ingredientRepo;
@@ -96,22 +94,23 @@ class FeedIngredientStagingIdempotencyIT {
 
     @Test
     void feedIngredientEvent_deliveredTwice_onlyOneStagedRow_andNoDlqTraffic() throws Exception {
-        long dlqBefore = dlqEndOffset(FeedIngredientKafkaConfig.STAGING_DLQ_TOPIC);
+        long dlqBefore = dlqEndOffset(FeedSubmissionKafkaConfig.STAGING_DLQ_TOPIC);
 
         UUID submissionId = UUID.randomUUID();
         LocalDateTime submittedAt = LocalDateTime.now();
         IngredientSubmissionPayload payload = new IngredientSubmissionPayload(
                 "Idem Soya", IngredientUnit.KG, new BigDecimal("50"),
                 new BigDecimal("900"), Currency.XAF, null, null,
-                new BigDecimal("44"));                          // crudeProteinPct
+                new BigDecimal("44"));
         String payloadJson = objectMapper.writeValueAsString(payload);
 
-        FeedIngredientSubmissionEvent event = new FeedIngredientSubmissionEvent(
+        FeedSubmissionEvent event = new FeedSubmissionEvent(
+                FeedSubmissionType.INGREDIENT,
                 submissionId, farmId, userId, "idem-feed@test.local",
                 payloadJson, submittedAt, null, null);
 
-        producer.publish(event);
-        producer.publish(event);
+        publisher.publish(event);
+        publisher.publish(event);
 
         await().atMost(Duration.ofSeconds(20))
                 .during(Duration.ofSeconds(6))
@@ -122,7 +121,7 @@ class FeedIngredientStagingIdempotencyIT {
                             .hasSize(1);
                 });
 
-        long dlqAfter = dlqEndOffset(FeedIngredientKafkaConfig.STAGING_DLQ_TOPIC);
+        long dlqAfter = dlqEndOffset(FeedSubmissionKafkaConfig.STAGING_DLQ_TOPIC);
         assertThat(dlqAfter)
                 .as("second delivery must be silently skipped by IdempotencyGuard, "
                         + "not rejected by PK violation and routed to DLQ")

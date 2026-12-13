@@ -1,5 +1,6 @@
 package com.agriva.feeding.model.dto.request;
 
+import com.agriva.feeding.port.ConsumerType;
 import jakarta.validation.constraints.*;
 import lombok.Data;
 
@@ -13,12 +14,10 @@ public class DemandForecastRequest {
     @Size(max = 50)
     private String species;
 
-    @NotNull(message = "Number of head is required")
     @Positive(message = "Number of head must be positive")
     @Max(value = Integer.MAX_VALUE, message = "Number of head is too large")
     private Long numberOfHead;
 
-    @NotNull(message = "Initial weight is required")
     @DecimalMin(value = "0.0001", message = "Initial weight must be positive")
     private BigDecimal initialWeightKg;
 
@@ -37,4 +36,17 @@ public class DemandForecastRequest {
     private UUID formulaTemplateId;
 
     private UUID pondId;
+
+    private UUID houseId;
+
+    private ConsumerType consumerType;
+
+    @Size(max = 30)
+    private String productionType;
+
+    @Size(max = 30)
+    private String growthStage;
+
+    @Positive(message = "Forecast period days must be positive")
+    private Integer forecastPeriodDays;
 }

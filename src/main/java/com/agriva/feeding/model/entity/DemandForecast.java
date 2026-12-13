@@ -1,5 +1,6 @@
 package com.agriva.feeding.model.entity;
 
+import com.agriva.feeding.port.ConsumerType;
 import com.agriva.shared.models.entity.AuditableEntity;
 import jakarta.persistence.*;
 import lombok.*;
@@ -9,8 +10,8 @@ import java.util.UUID;
 
 @Entity
 @Table(name = "demand_forecast")
-@Data
-@EqualsAndHashCode(callSuper = true)
+@Getter
+@Setter
 @Builder
 @NoArgsConstructor
 @AllArgsConstructor
@@ -26,11 +27,24 @@ public class DemandForecast extends AuditableEntity {
     @Column(name = "pond_id")
     private UUID pondId;
 
+    @Column(name = "house_id")
+    private UUID houseId;
+
     @Column(name = "fishery_batch_id")
     private UUID fisheryBatchId;
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "consumer_type", length = 20)
+    private ConsumerType consumerType;
+
     @Column(nullable = false, length = 50)
     private String species;
+
+    @Column(name = "production_type", length = 30)
+    private String productionType;
+
+    @Column(name = "growth_stage", length = 30)
+    private String growthStage;
 
     @Column(name = "number_of_head", nullable = false)
     private Long numberOfHead;
@@ -70,6 +84,25 @@ public class DemandForecast extends AuditableEntity {
 
     @Column(name = "nutrient_summary_json", columnDefinition = "TEXT")
     private String nutrientSummaryJson;
+
+    @Column(name = "forecast_period_days")
+    private Integer forecastPeriodDays;
+
+    @Column(name = "assumptions_json", columnDefinition = "TEXT")
+    private String assumptionsJson;
+
+    @Column(name = "weekly_breakdown_json", columnDefinition = "TEXT")
+    private String weeklyBreakdownJson;
+
+    @Column(name = "monthly_breakdown_json", columnDefinition = "TEXT")
+    private String monthlyBreakdownJson;
+
+    @Column(name = "feed_shortage_flag", nullable = false)
+    @Builder.Default
+    private boolean feedShortageFlag = false;
+
+    @Column(name = "estimated_available_kg", precision = 19, scale = 4)
+    private BigDecimal estimatedAvailableKg;
 
     @Version
     @Column(nullable = false)

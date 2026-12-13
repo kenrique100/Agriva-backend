@@ -1,19 +1,31 @@
 package com.agriva.feeding.service.impl;
 
+import com.agriva.feeding.calculator.FormulationMode;
+import com.agriva.feeding.calculator.SpeciesKey;
 import com.agriva.feeding.config.FeedingProperties;
 import com.agriva.feeding.mapper.FeedBatchMapper;
+import com.agriva.feeding.mapper.FormulationMapper;
+import com.agriva.feeding.model.dto.request.FormulationRequest;
+import com.agriva.feeding.model.dto.request.ProduceFeedFromForecastRequest;
 import com.agriva.feeding.model.dto.request.ProductionRequest;
 import com.agriva.feeding.model.dto.response.FarmStoreResponse;
 import com.agriva.feeding.model.dto.response.FeedBatchResponse;
+import com.agriva.feeding.model.dto.response.FormulationResponse;
+import com.agriva.feeding.model.dto.response.ProduceFeedFromForecastResponse;
 import com.agriva.feeding.model.entity.*;
 import com.agriva.feeding.repository.*;
-import com.agriva.feeding.service.FarmStoreService;
+import com.agriva.feeding.service.FeedLotService;
+import com.agriva.feeding.service.FeedStoreService;
+import com.agriva.feeding.service.FormulationService;
+import com.agriva.feeding.service.IngredientStockLotService;
 import com.agriva.feeding.service.ProductionService;
 import com.agriva.shared.exception.BusinessException;
+import com.agriva.shared.exception.IdempotencyKeyCollisionException;
 import com.agriva.shared.exception.InsufficientIngredientQuantityException;
 import com.agriva.shared.exception.ResourceNotFoundException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
@@ -22,6 +34,8 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -31,7 +45,9 @@ import java.util.stream.Collectors;
 public class ProductionServiceImpl implements ProductionService {
 
     private static final int SCALE_CALC = 8;
-    private static final int SCALE_QTY  = 4;
+    private static final int SCALE_QTY = 4;
+    private static final DateTimeFormatter AUTO_NAME_TS =
+            DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss");
 
     private final FormulationRepository formulationRepository;
     private final FormulationLineRepository formulationLineRepository;
@@ -39,8 +55,13 @@ public class ProductionServiceImpl implements ProductionService {
     private final IngredientStockRepository stockRepository;
     private final FeedBatchRepository feedBatchRepository;
     private final DemandForecastRepository demandForecastRepository;
-    private final FarmStoreService farmStoreService;
-    private final FeedBatchMapper mapper;
+    private final FormulationTemplateRepository templateRepository;
+    private final FeedStoreService feedStoreService;
+    private final IngredientStockLotService ingredientStockLotService;
+    private final FeedLotService feedLotService;
+    private final FormulationService formulationService;
+    private final FeedBatchMapper feedBatchMapper;
+    private final FormulationMapper formulationMapper;
     private final FeedingProperties feedingProperties;
 
     @Override
@@ -52,7 +73,6 @@ public class ProductionServiceImpl implements ProductionService {
         if (req.getProductionDate() == null || req.getProductionDate().isAfter(LocalDate.now())) {
             throw new BusinessException("productionDate cannot be in the future");
         }
-
         if (req.getForecastId() != null) {
             demandForecastRepository.findByIdAndFarmIdLive(req.getForecastId(), farmId)
                     .orElseThrow(() -> new BusinessException(
@@ -114,17 +134,6 @@ public class ProductionServiceImpl implements ProductionService {
             }
         }
 
-        for (UUID id : sortedIds) {
-            IngredientStock stock = stockById.get(id);
-            stock.setQuantityOnHand(stock.getQuantityOnHand().subtract(requiredByIngredient.get(id)));
-            stockRepository.save(stock);
-        }
-
-        FarmFeedStore store = farmStoreService.getOrCreateForUpdate(farmId);
-        BigDecimal newBalance = store.getQuantityOnHandKg().add(producedKg);
-        store.setQuantityOnHandKg(newBalance);
-        farmStoreService.save(store);
-
         int bagSizeKg = feedingProperties.getDefaultBagSizeKg();
         if (bagSizeKg <= 0) {
             throw new BusinessException(
@@ -169,26 +178,203 @@ public class ProductionServiceImpl implements ProductionService {
                 .idempotencyKey(normalizedKey)
                 .build();
 
-        FeedBatch saved = (normalizedKey != null)
+        FeedBatch persisted = (normalizedKey != null)
                 ? feedBatchRepository.saveAndFlush(batch)
                 : feedBatchRepository.save(batch);
 
-        log.info("Produced {} kg from formulation {} (forecast={}): batch {} — farm store now {} kg",
-                producedKg, formulation.getId(), req.getForecastId(), saved.getId(), newBalance);
+        for (UUID id : sortedIds) {
+            IngredientStock stock = stockById.get(id);
+            BigDecimal required = requiredByIngredient.get(id);
+            stock.setQuantityOnHand(stock.getQuantityOnHand().subtract(required));
+            stockRepository.save(stock);
 
-        return mapper.toResponse(saved);
+            ingredientStockLotService.consumeFifo(
+                    farmId, id, required, "FEED_PRODUCTION", persisted.getId(), userId);
+        }
+
+        FeedBatch lot = feedLotService.registerReceipt(
+                farmId, persisted, producedKg, req.getExpiryDate(), userId);
+
+        FarmFeedStore store = feedStoreService.getOrCreateForUpdate(farmId);
+        BigDecimal newBalance = store.getQuantityOnHandKg().add(producedKg);
+        store.setQuantityOnHandKg(newBalance);
+        feedStoreService.save(store);
+
+        log.info("Produced {} kg from formulation {} (forecast={}): batch {} lot {} — "
+                        + "farm store now {} kg",
+                producedKg, formulation.getId(), req.getForecastId(),
+                lot.getId(), lot.getLotCode(), newBalance);
+
+        return feedBatchMapper.toResponse(lot);
     }
 
     @Override
     @Transactional(readOnly = true)
     public Page<FeedBatchResponse> listBatches(UUID farmId, Pageable pageable) {
-        return feedBatchRepository.findByFarmId(farmId, pageable).map(mapper::toResponse);
+        return feedBatchRepository.findByFarmId(farmId, pageable).map(feedBatchMapper::toResponse);
     }
 
     @Override
     @Transactional(readOnly = true)
     public FarmStoreResponse getStore(UUID farmId) {
-        FarmFeedStore store = farmStoreService.get(farmId);
-        return mapper.toStoreResponse(farmId, store, feedingProperties.getDefaultBagSizeKg());
+        FarmFeedStore store = feedStoreService.get(farmId);
+        return feedBatchMapper.toStoreResponse(
+                farmId, store, feedingProperties.getDefaultBagSizeKg());
+    }
+
+    @Override
+    @Transactional
+    public ProduceFeedFromForecastResponse produceFromForecast(
+            UUID forecastId,
+            ProduceFeedFromForecastRequest request,
+            UUID farmId,
+            UUID userId,
+            String idempotencyKey) {
+
+        if (idempotencyKey != null && !idempotencyKey.isBlank()) {
+            var existing = feedBatchRepository.findByIdempotencyKeyAndFarmId(
+                    idempotencyKey, farmId);
+            if (existing.isPresent()) {
+                log.info("Produce-feed replayed for key {} — returning existing batch {}",
+                        idempotencyKey, existing.get().getId());
+                return replay(existing.get(), farmId);
+            }
+        }
+
+        DemandForecast forecast = demandForecastRepository
+                .findByIdAndFarmIdLiveForUpdate(forecastId, farmId)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Forecast not found with ID: " + forecastId));
+
+        if (idempotencyKey != null && !idempotencyKey.isBlank()) {
+            var existing = feedBatchRepository.findByIdempotencyKeyAndFarmId(
+                    idempotencyKey, farmId);
+            if (existing.isPresent()) {
+                log.info("Produce-feed replayed for key {} after lock — batch {}",
+                        idempotencyKey, existing.get().getId());
+                return replay(existing.get(), farmId);
+            }
+        }
+
+        UUID templateId = resolveTemplateIdForProduce(forecast, farmId);
+
+        String formulationName = (request.getFormulationName() != null
+                && !request.getFormulationName().isBlank())
+                ? request.getFormulationName().trim()
+                : autoFormulationName(forecast);
+
+        FormulationRequest formReq = new FormulationRequest();
+        formReq.setName(formulationName);
+        formReq.setTargetSpecies(forecast.getSpecies());
+        formReq.setMode(FormulationMode.ALGORITHM);
+        formReq.setTargetQuantityKg(request.getProducedKg());
+        formReq.setTargetCpValue(forecast.getTargetCpValue());
+        formReq.setFormulaTemplateId(templateId);
+        formReq.setForecastId(forecastId);
+        formReq.setConsumerType(forecast.getConsumerType());
+        formReq.setProductionType(forecast.getProductionType());
+        formReq.setGrowthStage(forecast.getGrowthStage());
+
+        FormulationResponse formulationResp =
+                formulationService.createFormulation(formReq, farmId, userId);
+
+        LocalDate productionDate = request.getProductionDate() != null
+                ? request.getProductionDate() : LocalDate.now();
+
+        ProductionRequest prodReq = new ProductionRequest();
+        prodReq.setFormulationId(formulationResp.getId());
+        prodReq.setProducedKg(request.getProducedKg());
+        prodReq.setProductionDate(productionDate);
+        prodReq.setForecastId(forecastId);
+        prodReq.setIdempotencyKey(
+                (idempotencyKey != null && !idempotencyKey.isBlank())
+                        ? idempotencyKey : null);
+        prodReq.setNotes(request.getNotes());
+
+        FeedBatchResponse batchResp;
+        try {
+            batchResp = produce(prodReq, farmId, userId);
+        } catch (DataIntegrityViolationException e) {
+            if (idempotencyKey != null && !idempotencyKey.isBlank()
+                    && isIdempotencyKeyViolation(e)) {
+                log.info("Idempotency-Key {} race — transaction will roll back, "
+                        + "controller will replay", idempotencyKey);
+                throw new IdempotencyKeyCollisionException(idempotencyKey);
+            }
+            throw e;
+        }
+
+        log.info("Produce-from-forecast success: forecast={} formulation={} batch={} "
+                        + "produced={}kg by user {}",
+                forecastId, formulationResp.getId(), batchResp.getId(),
+                request.getProducedKg(), userId);
+
+        return ProduceFeedFromForecastResponse.builder()
+                .formulation(formulationResp)
+                .feedBatch(batchResp)
+                .replayed(false)
+                .build();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public ProduceFeedFromForecastResponse replayByKey(UUID farmId, String idempotencyKey) {
+        FeedBatch batch = feedBatchRepository.findByIdempotencyKeyAndFarmId(idempotencyKey, farmId)
+                .orElseThrow(() -> new IllegalStateException(
+                        "Replay requested for key " + idempotencyKey
+                                + " but no batch exists on farm " + farmId));
+        return replay(batch, farmId);
+    }
+
+    private ProduceFeedFromForecastResponse replay(FeedBatch batch, UUID farmId) {
+        Formulation formulation = formulationRepository
+                .findByIdAndFarmIdLive(batch.getFormulationId(), farmId)
+                .orElseThrow(() -> new IllegalStateException(
+                        "Idempotent replay: batch " + batch.getId()
+                                + " references formulation " + batch.getFormulationId()
+                                + " that is not found on farm " + farmId));
+
+        List<FormulationLine> lines = formulationLineRepository
+                .findByFormulationIdOrderByPercentageDesc(formulation.getId());
+
+        return ProduceFeedFromForecastResponse.builder()
+                .formulation(formulationMapper.toResponse(formulation, lines))
+                .feedBatch(feedBatchMapper.toResponse(batch))
+                .replayed(true)
+                .build();
+    }
+
+    private UUID resolveTemplateIdForProduce(DemandForecast forecast, UUID farmId) {
+        if (forecast.getFormulaTemplateId() != null) {
+            templateRepository
+                    .findByIdOrSystemForFarm(forecast.getFormulaTemplateId(), farmId)
+                    .orElseThrow(() -> new BusinessException(
+                            "Forecast references template " + forecast.getFormulaTemplateId()
+                                    + " which no longer exists or is not accessible on this farm"));
+            return forecast.getFormulaTemplateId();
+        }
+
+        String expectedName = SpeciesKey.defaultTemplateNameFor(forecast.getSpecies());
+
+        return templateRepository.findSystemTemplatesLive().stream()
+                .filter(t -> expectedName.equals(t.getName()))
+                .findFirst()
+                .map(FormulationTemplate::getId)
+                .orElseThrow(() -> new BusinessException(
+                        "Forecast has no formulaTemplateId and no default template '"
+                                + expectedName + "' is seeded. Set formulaTemplateId on "
+                                + "the forecast first (PUT /forecasts/{id})."));
+    }
+
+    private String autoFormulationName(DemandForecast forecast) {
+        String shortId = forecast.getId().toString().substring(0, 8);
+        String ts = LocalDateTime.now().format(AUTO_NAME_TS);
+        String unique = UUID.randomUUID().toString().replace("-", "").substring(0, 8);
+        return forecast.getSpecies() + " Feed " + shortId + "-" + ts + "-" + unique;
+    }
+
+    private static boolean isIdempotencyKeyViolation(DataIntegrityViolationException e) {
+        String msg = e.getMostSpecificCause().getMessage();
+        return msg != null && msg.contains("ux_feed_batch_idempotency");
     }
 }
