@@ -1,3 +1,4 @@
+
 package com.agriva.farming.controller;
 
 import com.agriva.farming.model.dto.requests.HarvestRequest;
@@ -15,7 +16,7 @@ import org.springframework.web.bind.annotation.*;
 import java.util.List;
 import java.util.UUID;
 
-@RestController
+@RestController("farmingHarvestController")
 @RequestMapping("/api/v1/crops/cycles/{cycleId}/harvests")
 @RequiredArgsConstructor
 public class HarvestController {
@@ -24,39 +25,57 @@ public class HarvestController {
 
     @GetMapping
     public ResponseEntity<List<HarvestResponse>> list(
-            @AuthenticationPrincipal AuthenticatedUser u,
-            @PathVariable UUID cycleId) {
-        return ResponseEntity.ok(harvestService.getHarvests(cycleId, u.farmId()));
+            @AuthenticationPrincipal AuthenticatedUser user,
+            @PathVariable UUID cycleId
+    ) {
+        return ResponseEntity.ok(
+                harvestService.getHarvests(cycleId, user.farmId())
+        );
     }
 
     @PostMapping
     @PreAuthorize("hasAnyRole('MASTER','ADMIN')")
     public ResponseEntity<HarvestResponse> log(
-            @AuthenticationPrincipal AuthenticatedUser u,
+            @AuthenticationPrincipal AuthenticatedUser user,
             @PathVariable UUID cycleId,
-            @Valid @RequestBody HarvestRequest req) {
+            @Valid @RequestBody HarvestRequest request
+    ) {
         return ResponseEntity.status(HttpStatus.CREATED).body(
-                harvestService.logHarvest(cycleId, req, u.farmId()));
+                harvestService.logHarvest(cycleId, request, user.farmId())
+        );
     }
 
     @PutMapping("/{harvestId}")
     @PreAuthorize("hasAnyRole('MASTER','ADMIN')")
     public ResponseEntity<HarvestResponse> update(
-            @AuthenticationPrincipal AuthenticatedUser u,
+            @AuthenticationPrincipal AuthenticatedUser user,
             @PathVariable UUID cycleId,
             @PathVariable UUID harvestId,
-            @Valid @RequestBody HarvestRequest req) {
+            @Valid @RequestBody HarvestRequest request
+    ) {
         return ResponseEntity.ok(
-                harvestService.updateHarvest(cycleId, harvestId, req, u.farmId()));
+                harvestService.updateHarvest(
+                        cycleId,
+                        harvestId,
+                        request,
+                        user.farmId()
+                )
+        );
     }
 
     @DeleteMapping("/{harvestId}")
     @PreAuthorize("hasAnyRole('MASTER','ADMIN')")
     public ResponseEntity<Void> delete(
-            @AuthenticationPrincipal AuthenticatedUser u,
+            @AuthenticationPrincipal AuthenticatedUser user,
             @PathVariable UUID cycleId,
-            @PathVariable UUID harvestId) {
-        harvestService.deleteHarvest(cycleId, harvestId, u.farmId());
+            @PathVariable UUID harvestId
+    ) {
+        harvestService.deleteHarvest(
+                cycleId,
+                harvestId,
+                user.farmId()
+        );
+
         return ResponseEntity.noContent().build();
     }
 }
