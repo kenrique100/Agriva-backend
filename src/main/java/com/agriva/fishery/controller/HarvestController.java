@@ -1,3 +1,4 @@
+
 package com.agriva.fishery.controller;
 
 import com.agriva.fishery.config.ConditionalOnFishery;
@@ -24,7 +25,7 @@ import org.springframework.web.bind.annotation.*;
 
 import java.util.UUID;
 
-@RestController
+@RestController("fisheryHarvestController")
 @RequestMapping("/api/v1/fishery/ponds/{pondId}/harvests")
 @RequiredArgsConstructor
 @Validated
@@ -37,45 +38,79 @@ public class HarvestController {
     @PostMapping
     @PreAuthorize("hasAnyRole('MASTER','ADMIN')")
     public ResponseEntity<HarvestResponse> record(
-            @AuthenticationPrincipal AuthenticatedUser u,
+            @AuthenticationPrincipal AuthenticatedUser user,
             @PathVariable UUID pondId,
-            @Valid @RequestBody HarvestRequest request) {
-        var saved = pondStockService.harvest(pondId, request, u.farmId(), u.userId());
-        return ResponseEntity.status(HttpStatus.CREATED).body(mapper.toResponse(saved));
+            @Valid @RequestBody HarvestRequest request
+    ) {
+        var saved = pondStockService.harvest(
+                pondId,
+                request,
+                user.farmId(),
+                user.userId()
+        );
+
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(mapper.toResponse(saved));
     }
 
     @GetMapping
     public ResponseEntity<PageResponse<HarvestResponse>> list(
-            @AuthenticationPrincipal AuthenticatedUser u,
+            @AuthenticationPrincipal AuthenticatedUser user,
             @PathVariable UUID pondId,
             @RequestParam(defaultValue = "0") @Min(0) int page,
-            @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
-        return ResponseEntity.ok(PageResponse.of(pondStockService.listHarvestsForPond(
-                u.farmId(), pondId,
-                PageRequest.of(page, size,
-                        Sort.by(Sort.Direction.DESC, "harvestedAt")
-                                .and(Sort.by(Sort.Direction.DESC, "createdAt"))))));
+            @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size
+    ) {
+        return ResponseEntity.ok(
+                PageResponse.of(
+                        pondStockService.listHarvestsForPond(
+                                user.farmId(),
+                                pondId,
+                                PageRequest.of(
+                                        page,
+                                        size,
+                                        Sort.by(Sort.Direction.DESC, "harvestedAt")
+                                                .and(Sort.by(Sort.Direction.DESC, "createdAt"))
+                                )
+                        )
+                )
+        );
     }
 
     @PostMapping("/{harvestId}/payments")
     @PreAuthorize("hasAnyRole('MASTER','ADMIN')")
     public ResponseEntity<HarvestResponse> addPayment(
-            @AuthenticationPrincipal AuthenticatedUser u,
+            @AuthenticationPrincipal AuthenticatedUser user,
             @PathVariable UUID pondId,
             @PathVariable UUID harvestId,
-            @Valid @RequestBody HarvestPaymentRequest request) {
-        var saved = pondStockService.addPayment(pondId, harvestId, request, u.farmId(), u.userId());
+            @Valid @RequestBody HarvestPaymentRequest request
+    ) {
+        var saved = pondStockService.addPayment(
+                pondId,
+                harvestId,
+                request,
+                user.farmId(),
+                user.userId()
+        );
+
         return ResponseEntity.ok(mapper.toResponse(saved));
     }
 
     @PostMapping("/{harvestId}/void")
     @PreAuthorize("hasAnyRole('MASTER','ADMIN')")
     public ResponseEntity<Void> voidHarvest(
-            @AuthenticationPrincipal AuthenticatedUser u,
+            @AuthenticationPrincipal AuthenticatedUser user,
             @PathVariable UUID pondId,
             @PathVariable UUID harvestId,
-            @Valid @RequestBody HarvestVoidRequest request) {
-        pondStockService.voidHarvest(pondId, harvestId, request, u.farmId(), u.userId());
+            @Valid @RequestBody HarvestVoidRequest request
+    ) {
+        pondStockService.voidHarvest(
+                pondId,
+                harvestId,
+                request,
+                user.farmId(),
+                user.userId()
+        );
+
         return ResponseEntity.noContent().build();
     }
 }
