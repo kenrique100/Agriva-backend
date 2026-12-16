@@ -5,7 +5,6 @@ import org.springframework.boot.autoconfigure.kafka.KafkaConnectionDetails;
 import org.springframework.boot.autoconfigure.kafka.KafkaProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.context.annotation.Primary;
 import org.springframework.kafka.core.DefaultKafkaProducerFactory;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.core.ProducerFactory;
@@ -24,12 +23,9 @@ public class KafkaProducerConfig {
     }
 
     @Bean
-    @Primary
     public ProducerFactory<String, Object> producerFactory(KafkaProperties kafkaProperties) {
         Map<String, Object> props = new HashMap<>(kafkaProperties.buildProducerProperties(null));
-        // Never use the transactional.id — this template is plain fire-and-forget.
         props.remove(ProducerConfig.TRANSACTIONAL_ID_CONFIG);
-        // Override bootstrap.servers with the container/properties source-of-truth.
         List<String> bootstrap = kafkaConnectionDetails.getBootstrapServers();
         if (bootstrap != null && !bootstrap.isEmpty()) {
             props.put(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrap);
@@ -38,8 +34,8 @@ public class KafkaProducerConfig {
     }
 
     @Bean
-    @Primary
-    public KafkaTemplate<String, Object> kafkaTemplate(ProducerFactory<String, Object> producerFactory) {
+    public KafkaTemplate<String, Object> kafkaTemplate(
+            ProducerFactory<String, Object> producerFactory) {
         return new KafkaTemplate<>(producerFactory);
     }
 
@@ -55,7 +51,8 @@ public class KafkaProducerConfig {
     }
 
     @Bean
-    public KafkaTemplate<Object, Object> modulithKafkaTemplate(ProducerFactory<Object, Object> modulithProducerFactory) {
+    public KafkaTemplate<Object, Object> modulithKafkaTemplate(
+            ProducerFactory<Object, Object> modulithProducerFactory) {
         return new KafkaTemplate<>(modulithProducerFactory);
     }
 }

@@ -28,7 +28,7 @@ public class FarmDeletionService {
 
     private final AuthRepository authRepository;
     private final UserFarmPort farmPort;
-    private final FarmDeletionPort farmDeletionPort;
+    private final List<FarmDeletionPort> farmDeletionPorts;
     private final UserPersonnelPort personnelPort;
     private final TokenBlacklistService tokenBlacklistService;
     private final RefreshTokenService refreshTokenService;
@@ -41,7 +41,10 @@ public class FarmDeletionService {
                 .orElseThrow(() -> new BusinessException("Farm not found with ID: " + farmId));
 
         List<User> farmUsers = authRepository.findByFarmIdLive(farmId);
-        farmDeletionPort.deleteFarmData(farmId);
+
+        for (FarmDeletionPort port : farmDeletionPorts) {
+            port.deleteFarmData(farmId);
+        }
 
         LocalDateTime now = LocalDateTime.now();
         for (User u : farmUsers) {
