@@ -16,14 +16,38 @@ import java.util.UUID;
 @Repository
 public interface WaterReadingRepository extends JpaRepository<WaterReading, UUID> {
 
+    /**
+     * Readings for a pond filtered by BOTH ends of the range.
+     * No `:param IS NULL` predicates — PostgreSQL can always infer parameter types.
+     */
     @Query("SELECT r FROM WaterReading r WHERE r.pondId = :pondId AND r.voidedAt IS NULL " +
-            "AND (:from IS NULL OR r.measuredAt >= :from) " +
-            "AND (:to IS NULL OR r.measuredAt <= :to) " +
+            "AND r.measuredAt >= :from AND r.measuredAt <= :to " +
             "ORDER BY r.measuredAt DESC")
-    Page<WaterReading> findForPond(@Param("pondId") UUID pondId,
-                                   @Param("from") LocalDateTime from,
-                                   @Param("to") LocalDateTime to,
-                                   Pageable pageable);
+    Page<WaterReading> findForPondBetween(@Param("pondId") UUID pondId,
+                                          @Param("from") LocalDateTime from,
+                                          @Param("to") LocalDateTime to,
+                                          Pageable pageable);
+
+    /** Readings from a lower bound only. */
+    @Query("SELECT r FROM WaterReading r WHERE r.pondId = :pondId AND r.voidedAt IS NULL " +
+            "AND r.measuredAt >= :from " +
+            "ORDER BY r.measuredAt DESC")
+    Page<WaterReading> findForPondFrom(@Param("pondId") UUID pondId,
+                                       @Param("from") LocalDateTime from,
+                                       Pageable pageable);
+
+    /** Readings up to an upper bound only. */
+    @Query("SELECT r FROM WaterReading r WHERE r.pondId = :pondId AND r.voidedAt IS NULL " +
+            "AND r.measuredAt <= :to " +
+            "ORDER BY r.measuredAt DESC")
+    Page<WaterReading> findForPondTo(@Param("pondId") UUID pondId,
+                                     @Param("to") LocalDateTime to,
+                                     Pageable pageable);
+
+    /** Readings with no date range — the default first-load path. */
+    @Query("SELECT r FROM WaterReading r WHERE r.pondId = :pondId AND r.voidedAt IS NULL " +
+            "ORDER BY r.measuredAt DESC")
+    Page<WaterReading> findForPond(@Param("pondId") UUID pondId, Pageable pageable);
 
     @Query("SELECT r FROM WaterReading r WHERE r.pondId = :pondId AND r.voidedAt IS NULL " +
             "ORDER BY r.measuredAt DESC")
