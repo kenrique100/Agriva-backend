@@ -1,6 +1,5 @@
 package com.agriva.personnel.repository;
 
-
 import com.agriva.personnel.models.entity.Personnel;
 import com.agriva.personnel.models.enums.PersonnelStatus;
 import org.springframework.data.domain.Page;
@@ -20,18 +19,10 @@ import java.util.UUID;
 @Repository
 public interface PersonnelRepository extends JpaRepository<Personnel, UUID> {
 
-    @Query("SELECT p FROM Personnel p WHERE p.farmId = :farmId AND p.status = :status " +
-            "AND p.deletedAt IS NULL")
-    Page<Personnel> findByFarmIdAndStatusLive(@Param("farmId") UUID farmId,
-                                              @Param("status") PersonnelStatus status,
-                                              Pageable p);
-
-    @Query("SELECT p FROM Personnel p WHERE p.status = :status AND p.deletedAt IS NULL")
-    List<Personnel> findByStatusLive(@Param("status") PersonnelStatus status);
-
-    boolean existsByFarmIdAndNationalId(UUID farmId, String nationalId);
     boolean existsByFarmIdAndNationalIdAndIdNot(UUID farmId, String nationalId, UUID id);
+
     boolean existsByFarmIdAndProfilePicturePath(UUID farmId, String profilePicturePath);
+
     boolean existsByFarmIdAndProfilePictureThumbnailPath(UUID farmId,
                                                          String profilePictureThumbnailPath);
 
@@ -47,23 +38,9 @@ public interface PersonnelRepository extends JpaRepository<Personnel, UUID> {
     List<Personnel> findTerminatedBefore(@Param("status") PersonnelStatus status,
                                          @Param("cutoff") LocalDateTime cutoff);
 
-    void deleteByUserId(UUID userId);
-
     @Modifying
     @Query("DELETE FROM Personnel p WHERE p.farmId = :farmId")
     int deleteByFarmId(@Param("farmId") UUID farmId);
-
-    @Query("""
-        SELECT p.profilePicturePath FROM Personnel p
-        WHERE p.farmId = :farmId AND p.profilePicturePath IS NOT NULL
-    """)
-    List<String> findProfilePicturePathsByFarmId(@Param("farmId") UUID farmId);
-
-    @Query("""
-        SELECT p.profilePictureThumbnailPath FROM Personnel p
-        WHERE p.farmId = :farmId AND p.profilePictureThumbnailPath IS NOT NULL
-    """)
-    List<String> findProfilePictureThumbnailPathsByFarmId(@Param("farmId") UUID farmId);
 
     @Query("SELECT p FROM Personnel p WHERE p.farmId = :farmId AND p.deletedAt IS NULL")
     Page<Personnel> findByFarmIdLive(@Param("farmId") UUID farmId, Pageable pageable);
@@ -111,13 +88,18 @@ public interface PersonnelRepository extends JpaRepository<Personnel, UUID> {
 
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("""
-    UPDATE Personnel p
-       SET p.totalHoursWorkedLast30Days = 0.0,
-           p.workingDaysCount = 0,
-           p.lastProductivityResetDate = :resetDate
-     WHERE p.deletedAt IS NULL
-       AND (p.isFarmOwner IS NULL OR p.isFarmOwner = FALSE)
-       AND p.status = com.agriva.personnel.enums.PersonnelStatus.ACTIVE
-""")
-    int bulkResetProductivity(@Param("resetDate") LocalDate resetDate);
+            UPDATE Personnel p
+               SET p.totalHoursWorkedLast30Days = 0.0,
+                   p.workingDaysCount = 0,
+                   p.lastProductivityResetDate = :resetDate
+             WHERE p.deletedAt IS NULL
+               AND (p.isFarmOwner IS NULL OR p.isFarmOwner = FALSE)
+               AND p.status = :status
+            """)
+    int bulkResetProductivityForStatus(@Param("resetDate") LocalDate resetDate,
+                                       @Param("status") PersonnelStatus status);
+
+    default int bulkResetProductivity(LocalDate resetDate) {
+        return bulkResetProductivityForStatus(resetDate, PersonnelStatus.ACTIVE);
+    }
 }

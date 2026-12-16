@@ -35,11 +35,11 @@ public class PersonnelHelper {
                 });
     }
 
-    public PersonnelStatusHistory openHistory(Personnel personnel,
-                                              PersonnelStatus status,
-                                              LocalDateTime start,
-                                              Duration allocated,
-                                              LocalDateTime expectedEnd) {
+    public void openHistory(Personnel personnel,
+                            PersonnelStatus status,
+                            LocalDateTime start,
+                            Duration allocated,
+                            LocalDateTime expectedEnd) {
         PersonnelStatusHistory h = PersonnelStatusHistory.builder()
                 .personnel(personnel)
                 .status(status)
@@ -47,6 +47,6 @@ public class PersonnelHelper {
                 .allocatedDuration(allocated)
                 .expectedEndTimestamp(expectedEnd)
                 .build();
-        return historyRepository.save(h);
+        historyRepository.save(h);
     }
 }

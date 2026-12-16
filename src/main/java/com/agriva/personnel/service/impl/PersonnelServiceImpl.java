@@ -192,18 +192,11 @@ public class PersonnelServiceImpl implements PersonnelService {
         Personnel p = helper.load(id, farmId);
         String oldPath = p.getProfilePicturePath();
 
-        String stored = fileStorageService.storeFile(file);
+        String stored = fileStorageService.storeImage(file);
         p.setProfilePicturePath(stored);
         personnelRepository.save(p);
 
-        if (oldPath != null) {
-            try {
-                fileStorageService.delete(oldPath);
-            } catch (Exception e) {
-                log.warn("Failed to delete previous picture {} for personnel {}: {}",
-                        oldPath, id, e.getMessage());
-            }
-        }
+        deleteFileQuietly(oldPath, "previous picture", id);
         return mapper.toResponse(p);
     }
 
@@ -218,22 +211,8 @@ public class PersonnelServiceImpl implements PersonnelService {
         p.setProfilePictureThumbnailPath(null);
         personnelRepository.save(p);
 
-        if (path != null) {
-            try {
-                fileStorageService.delete(path);
-            } catch (Exception e) {
-                log.warn("Failed to delete picture {} for personnel {}: {}",
-                        path, id, e.getMessage());
-            }
-        }
-        if (thumb != null) {
-            try {
-                fileStorageService.delete(thumb);
-            } catch (Exception e) {
-                log.warn("Failed to delete thumbnail {} for personnel {}: {}",
-                        thumb, id, e.getMessage());
-            }
-        }
+        deleteFileQuietly(path, "picture", id);
+        deleteFileQuietly(thumb, "thumbnail", id);
         log.info("Personnel {} profile pictures cleared", id);
     }
 
@@ -263,22 +242,8 @@ public class PersonnelServiceImpl implements PersonnelService {
         personnelRepository.findTerminatedBefore(PersonnelStatus.TERMINATED, cutoff)
                 .forEach(p -> {
                     try {
-                        if (p.getProfilePicturePath() != null) {
-                            try {
-                                fileStorageService.delete(p.getProfilePicturePath());
-                            } catch (Exception e) {
-                                log.warn("Failed to delete picture {} for personnel {}: {}",
-                                        p.getProfilePicturePath(), p.getId(), e.getMessage());
-                            }
-                        }
-                        if (p.getProfilePictureThumbnailPath() != null) {
-                            try {
-                                fileStorageService.delete(p.getProfilePictureThumbnailPath());
-                            } catch (Exception e) {
-                                log.warn("Failed to delete thumbnail {} for personnel {}: {}",
-                                        p.getProfilePictureThumbnailPath(), p.getId(), e.getMessage());
-                            }
-                        }
+                        deleteFileQuietly(p.getProfilePicturePath(), "picture", p.getId());
+                        deleteFileQuietly(p.getProfilePictureThumbnailPath(), "thumbnail", p.getId());
 
                         taskRepository.deleteByPersonnelId(p.getId());
                         salaryRepository.deleteByPersonnelId(p.getId());
@@ -289,5 +254,15 @@ public class PersonnelServiceImpl implements PersonnelService {
                         log.error("Purge failed for personnel {}: {}", p.getId(), e.getMessage());
                     }
                 });
+    }
+
+    private void deleteFileQuietly(String path, String kind, UUID personnelId) {
+        if (path == null) return;
+        try {
+            fileStorageService.delete(path);
+        } catch (Exception e) {
+            log.warn("Failed to delete {} {} for personnel {}: {}",
+                    kind, path, personnelId, e.getMessage());
+        }
     }
 }
