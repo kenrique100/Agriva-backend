@@ -7,7 +7,7 @@ import org.springframework.stereotype.Component;
 
 @Component
 @RequiredArgsConstructor
-@ConditionalOnProperty(name = "agriva.feeding.ai.enabled", havingValue = "true")
+@ConditionalOnProperty(name = "agriva.feeding.ai.enabled", havingValue = "true", matchIfMissing = true)
 public class FeedAiRequestPublisher {
 
     private final KafkaPublishService publishService;

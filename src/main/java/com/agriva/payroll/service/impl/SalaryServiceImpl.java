@@ -63,6 +63,9 @@ public class SalaryServiceImpl implements SalaryService {
         if (Boolean.TRUE.equals(p.getIsFarmOwner())) {
             throw new BusinessException("The farm owner cannot be paid a salary here.");
         }
+        if (helper.isAdminPersonnel(p)) {
+            throw new BusinessException("Admin users cannot receive a salary.");
+        }
         validator.validate(p.getStatus() != null ? p.getStatus().name() : null);
 
         ExpenseResponse expense = expenseService.createDirect(

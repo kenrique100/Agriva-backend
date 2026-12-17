@@ -1,13 +1,18 @@
 package com.agriva.feeding.service;
 
+import com.agriva.feeding.model.dto.request.ProduceFeedFromAiForecastRequest;
 import com.agriva.feeding.model.dto.request.ProduceFeedFromForecastRequest;
 import com.agriva.feeding.model.dto.request.ProductionRequest;
 import com.agriva.feeding.model.dto.response.FarmStoreResponse;
 import com.agriva.feeding.model.dto.response.FeedBatchResponse;
+import com.agriva.feeding.model.dto.response.ProduceFeedFromAiForecastResponse;
 import com.agriva.feeding.model.dto.response.ProduceFeedFromForecastResponse;
+import com.agriva.feeding.model.entity.FeedFormulationForecast;
+import com.agriva.feeding.model.entity.FeedFormulationForecastLine;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 
+import java.util.List;
 import java.util.UUID;
 
 public interface ProductionService {
@@ -25,4 +30,12 @@ public interface ProductionService {
                                                         String idempotencyKey);
 
     ProduceFeedFromForecastResponse replayByKey(UUID farmId, String idempotencyKey);
+
+    ProduceFeedFromAiForecastResponse produceFromAiForecast(
+            FeedFormulationForecast forecast,
+            List<FeedFormulationForecastLine> aiLines,
+            ProduceFeedFromAiForecastRequest request,
+            UUID farmId,
+            UUID userId,
+            String idempotencyKey);
 }

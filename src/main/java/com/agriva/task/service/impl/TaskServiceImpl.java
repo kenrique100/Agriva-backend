@@ -63,6 +63,9 @@ public class TaskServiceImpl implements TaskService {
     @Transactional
     public TaskResponse create(TaskCreateRequest req, UUID farmId, UUID assignedByUserId) {
         Personnel p = assignmentRules.validateAssignable(req.getPersonnelId(), farmId, null);
+        if (helper.isAdminPersonnel(p)) {
+            throw new BusinessException("Admin users cannot be assigned tasks.");
+        }
         Task t = Task.builder()
                 .farmId(farmId)
                 .personnelId(p.getId())
@@ -128,6 +131,9 @@ public class TaskServiceImpl implements TaskService {
         if (req.getPondId() != null) t.setPondId(req.getPondId());
         if (req.getPersonnelId() != null && !req.getPersonnelId().equals(t.getPersonnelId())) {
             Personnel p = assignmentRules.validateAssignable(req.getPersonnelId(), farmId, id);
+            if (helper.isAdminPersonnel(p)) {
+                throw new BusinessException("Admin users cannot be assigned tasks.");
+            }
             t.setPersonnelId(p.getId());
         }
         try {
@@ -195,11 +201,13 @@ public class TaskServiceImpl implements TaskService {
                 TaskResponse snapshot = mapper.toResponse(t);
                 stagedRepo.clearMovedTaskId(t.getId());
                 taskRepository.delete(t);
-                log.info("Task {} action=CANCEL — hard deleted by user={} isMaster={}", id, actorUserId, true);
+                log.info("Task {} action=CANCEL — hard deleted by user={} isMaster={}",
+                        id, actorUserId, true);
                 return snapshot;
             }
         }
-        log.info("Task {} action={} by user={} isMaster={} isAdmin={}", id, a, actorUserId, isMaster, isAdmin);
+        log.info("Task {} action={} by user={} isMaster={} isAdmin={}",
+                id, a, actorUserId, isMaster, isAdmin);
         return mapper.toResponse(taskRepository.save(t));
     }
 
@@ -250,6 +258,9 @@ public class TaskServiceImpl implements TaskService {
     @Transactional(readOnly = true)
     public ProductivityStatsResponse productivity(UUID personnelId, UUID farmId) {
         Personnel p = helper.loadPersonnel(personnelId, farmId);
+        if (helper.isAdminPersonnel(p)) {
+            throw new BusinessException("Admin users do not have productivity records.");
+        }
         List<Task> tasks = taskRepository.findByPersonnelIdAndIsValidatedLive(personnelId, true);
         return productivityHelper.buildStats(p, tasks);
     }

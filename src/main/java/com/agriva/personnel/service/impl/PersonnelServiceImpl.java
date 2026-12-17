@@ -25,6 +25,7 @@ import com.agriva.task.repository.TaskRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -51,25 +52,46 @@ public class PersonnelServiceImpl implements PersonnelService {
     private final PersonnelProfileHelper profileHelper;
     private final FileStorageService fileStorageService;
 
+    private boolean isAdminPersonnel(Personnel p) {
+        if (p == null || p.getUserId() == null) return false;
+        return authRepository.findById(p.getUserId())
+                .map(u -> RoleConstants.ADMIN.equals(u.getRole()))
+                .orElse(false);
+    }
+
     @Override
     @Transactional(readOnly = true)
     public Page<PersonnelResponse> list(UUID farmId, PersonnelStatus status, Pageable pageable) {
         Page<Personnel> page = status == null
                 ? personnelRepository.findStaffByFarmIdLive(farmId, pageable)
                 : personnelRepository.findStaffByFarmIdAndStatusLive(farmId, status, pageable);
-        return page.map(mapper::toResponse);
+        // Admin users are not personnel — filter them out of listings.
+        List<PersonnelResponse> filtered = page.getContent().stream()
+                .filter(p -> !isAdminPersonnel(p))
+                .map(mapper::toResponse)
+                .toList();
+        long total = page.getTotalElements() - (page.getNumberOfElements() - filtered.size());
+        return new PageImpl<>(filtered, pageable, Math.max(total, filtered.size()));
     }
 
     @Override
     @Transactional(readOnly = true)
     public PersonnelResponse get(UUID id, UUID farmId) {
-        return mapper.toResponse(helper.load(id, farmId));
+        Personnel p = helper.load(id, farmId);
+        if (isAdminPersonnel(p)) {
+            throw new PersonnelNotFoundException("Personnel not found: " + id);
+        }
+        return mapper.toResponse(p);
     }
 
     @Override
     @Transactional(readOnly = true)
     public PersonnelProfileResponse getProfile(UUID id, UUID farmId) {
-        return profileHelper.buildProfile(helper.load(id, farmId));
+        Personnel p = helper.load(id, farmId);
+        if (isAdminPersonnel(p)) {
+            throw new PersonnelNotFoundException("Personnel not found: " + id);
+        }
+        return profileHelper.buildProfile(p);
     }
 
     @Override
@@ -78,6 +100,10 @@ public class PersonnelServiceImpl implements PersonnelService {
         Personnel p = personnelRepository.findByUserIdLive(userId)
                 .orElseThrow(() -> new PersonnelNotFoundException(
                         "No personnel record linked to this user"));
+        if (isAdminPersonnel(p)) {
+            throw new PersonnelNotFoundException(
+                    "No personnel record linked to this user");
+        }
         return profileHelper.buildProfile(p);
     }
 
@@ -85,6 +111,9 @@ public class PersonnelServiceImpl implements PersonnelService {
     @Transactional
     public PersonnelResponse update(UUID id, PersonnelUpdateRequest req, UUID farmId) {
         Personnel p = helper.load(id, farmId);
+        if (isAdminPersonnel(p)) {
+            throw new BusinessException("Admin users cannot be modified via the personnel endpoint.");
+        }
         validator.validateUpdate(p, req);
 
         if (Boolean.TRUE.equals(p.getIsFarmOwner())
@@ -109,6 +138,9 @@ public class PersonnelServiceImpl implements PersonnelService {
     @Transactional
     public PersonnelResponse changeStatus(UUID id, PersonnelStatusUpdateRequest req, UUID farmId) {
         Personnel p = helper.load(id, farmId);
+        if (isAdminPersonnel(p)) {
+            throw new BusinessException("Admin users cannot have their status changed here.");
+        }
 
         if (Boolean.TRUE.equals(p.getIsFarmOwner())) {
             throw new BusinessException("The farm owner's status cannot be changed here.");
@@ -158,6 +190,9 @@ public class PersonnelServiceImpl implements PersonnelService {
     @Transactional
     public void delete(UUID id, UUID farmId) {
         Personnel p = helper.load(id, farmId);
+        if (isAdminPersonnel(p)) {
+            throw new BusinessException("Admin users cannot be deleted via the personnel endpoint.");
+        }
         User user = authRepository.findById(p.getUserId())
                 .orElseThrow(() -> new BusinessException("Linked user not found"));
 
@@ -181,7 +216,10 @@ public class PersonnelServiceImpl implements PersonnelService {
     @Override
     @Transactional(readOnly = true)
     public List<PersonnelStatusHistoryResponse> getStatusHistory(UUID id, UUID farmId) {
-        helper.load(id, farmId);
+        Personnel p = helper.load(id, farmId);
+        if (isAdminPersonnel(p)) {
+            throw new PersonnelNotFoundException("Personnel not found: " + id);
+        }
         return historyRepository.findByPersonnelIdOrderByStartTimestampDesc(id)
                 .stream().map(mapper::toHistoryResponse).toList();
     }
@@ -190,6 +228,9 @@ public class PersonnelServiceImpl implements PersonnelService {
     @Transactional
     public PersonnelResponse uploadPicture(UUID id, UUID farmId, MultipartFile file) {
         Personnel p = helper.load(id, farmId);
+        if (isAdminPersonnel(p)) {
+            throw new BusinessException("Admin users cannot have personnel pictures.");
+        }
         String oldPath = p.getProfilePicturePath();
 
         String stored = fileStorageService.storeImage(file);
@@ -204,6 +245,9 @@ public class PersonnelServiceImpl implements PersonnelService {
     @Transactional
     public void deletePicture(UUID id, UUID farmId) {
         Personnel p = helper.load(id, farmId);
+        if (isAdminPersonnel(p)) {
+            throw new BusinessException("Admin users cannot have personnel pictures.");
+        }
         String path = p.getProfilePicturePath();
         String thumb = p.getProfilePictureThumbnailPath();
 

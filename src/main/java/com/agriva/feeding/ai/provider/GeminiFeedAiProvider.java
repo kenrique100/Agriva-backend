@@ -13,6 +13,7 @@ import com.google.genai.types.Schema;
 import com.google.genai.types.Type;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
 
@@ -22,7 +23,8 @@ import java.util.Map;
 @Slf4j
 @Service
 @RequiredArgsConstructor
-@ConditionalOnProperty(name = "agriva.feeding.ai.enabled", havingValue = "true")
+@ConditionalOnProperty(name = "agriva.feeding.ai.enabled", havingValue = "true", matchIfMissing = true)
+@ConditionalOnExpression("!T(org.springframework.util.StringUtils).isEmpty('${agriva.feeding.ai.api-key:}')")
 public class GeminiFeedAiProvider implements FeedAiProvider {
 
     private final Client geminiClient;
@@ -51,15 +53,8 @@ public class GeminiFeedAiProvider implements FeedAiProvider {
         return responseParser.parse(text);
     }
 
-    @Override
-    public String providerName() {
-        return "gemini";
-    }
-
-    @Override
-    public String modelName() {
-        return properties.getModel();
-    }
+    @Override public String providerName() { return "gemini"; }
+    @Override public String modelName() { return properties.getModel(); }
 
     private Schema buildSchema() {
         Schema lineSchema = Schema.builder()

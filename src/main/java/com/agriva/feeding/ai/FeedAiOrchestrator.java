@@ -13,7 +13,7 @@ import java.util.List;
 @Slf4j
 @Component
 @RequiredArgsConstructor
-@ConditionalOnProperty(name = "agriva.feeding.ai.enabled", havingValue = "true")
+@ConditionalOnProperty(name = "agriva.feeding.ai.enabled", havingValue = "true", matchIfMissing = true)
 public class FeedAiOrchestrator {
 
     private final FeedAiProvider provider;

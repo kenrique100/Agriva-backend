@@ -8,6 +8,7 @@ import com.agriva.finance.model.enums.ExpenseCategory;
 import com.agriva.finance.model.dto.request.ExpenseRequest;
 import com.agriva.finance.repository.ExpenseRepository;
 import com.agriva.finance.repository.InvestmentRepository;
+import com.agriva.identity.repository.AuthRepository;
 import com.agriva.payroll.model.dto.requests.SalaryPaymentRequest;
 import com.agriva.payroll.model.entity.SalaryPayment;
 import com.agriva.payroll.repository.SalaryPaymentRepository;
@@ -17,6 +18,7 @@ import com.agriva.shared.exception.NoActiveInvestmentException;
 import com.agriva.shared.exception.PersonnelNotFoundException;
 import com.agriva.shared.exception.SalaryPaymentNotFoundException;
 import com.agriva.shared.models.enums.Currency;
+import com.agriva.shared.security.RoleConstants;
 import com.agriva.task.model.entity.Task;
 import com.agriva.task.model.enums.TaskStatus;
 import com.agriva.task.repository.TaskRepository;
@@ -38,6 +40,7 @@ public class SalaryHelper {
     private final ExpenseRepository expenseRepository;
     private final InvestmentRepository investmentRepository;
     private final TaskRepository taskRepository;
+    private final AuthRepository authRepository;
 
     public SalaryPayment load(UUID id, UUID farmId) {
         return salaryRepository.findByIdAndFarmId(id, farmId)
@@ -49,6 +52,13 @@ public class SalaryHelper {
         return personnelRepository.findByIdAndFarmIdLive(personnelId, farmId)
                 .orElseThrow(() -> new PersonnelNotFoundException(
                         "Personnel not found with ID: " + personnelId));
+    }
+
+    public boolean isAdminPersonnel(Personnel p) {
+        if (p == null || p.getUserId() == null) return false;
+        return authRepository.findByIdLive(p.getUserId())
+                .map(u -> RoleConstants.ADMIN.equals(u.getRole()))
+                .orElse(false);
     }
 
     public ExpenseRequest buildExpenseRequestForActive(Personnel p, SalaryPaymentRequest req, UUID farmId) {
@@ -73,7 +83,7 @@ public class SalaryHelper {
 
     public boolean isUniqueReferenceViolation(DataIntegrityViolationException e) {
         Throwable cause = e.getMostSpecificCause();
-        String msg = cause != null ? cause.getMessage() : null;
+        String msg = cause.getMessage();
         return msg != null && msg.contains("ux_salary_payments_ref");
     }
 
