@@ -86,7 +86,18 @@ public class WaterReadingServiceImpl implements WaterReadingService {
                                            LocalDateTime from, LocalDateTime to,
                                            Pageable pageable) {
         PondLoader.load(pondRepository, pondId, farmId);
-        return readingRepository.findForPond(pondId, from, to, pageable).map(mapper::toResponse);
+
+        Page<WaterReading> page;
+        if (from != null && to != null) {
+            page = readingRepository.findForPondBetween(pondId, from, to, pageable);
+        } else if (from != null) {
+            page = readingRepository.findForPondFrom(pondId, from, pageable);
+        } else if (to != null) {
+            page = readingRepository.findForPondTo(pondId, to, pageable);
+        } else {
+            page = readingRepository.findForPond(pondId, pageable);
+        }
+        return page.map(mapper::toResponse);
     }
 
     @Override

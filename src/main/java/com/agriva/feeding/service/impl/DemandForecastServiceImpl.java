@@ -48,6 +48,7 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
@@ -55,6 +56,14 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 @Slf4j
 public class DemandForecastServiceImpl implements DemandForecastService {
+
+    /** Known species per consumer type — kept in sync with DemandForecastStrategyRegistry. */
+    private static final Set<String> FISHERY_SPECIES = Set.of(
+            "TILAPIA", "CATFISH", "CARP", "TROUT", "SEABASS", "SALMON"
+    );
+    private static final Set<String> POULTRY_SPECIES = Set.of(
+            "BROILER", "LAYER", "TURKEY", "DUCK", "QUAIL", "CHICKEN"
+    );
 
     private final DemandForecastStrategyRegistry strategyRegistry;
     private final DemandForecastRepository forecastRepository;
@@ -86,6 +95,8 @@ public class DemandForecastServiceImpl implements DemandForecastService {
         ConsumerType consumerType = request.getConsumerType() != null
                 ? request.getConsumerType()
                 : (request.getPondId() != null ? ConsumerType.FISHERY : ConsumerType.POULTRY);
+
+        validateConsumerTypeAndSpecies(consumerType, request.getSpecies());
 
         UUID resolvedTemplateId = resolveOrAttachDefaultTemplate(
                 farmId, request.getSpecies(), request.getFormulaTemplateId());
@@ -216,6 +227,8 @@ public class DemandForecastServiceImpl implements DemandForecastService {
                 ? request.getConsumerType()
                 : (request.getPondId() != null ? ConsumerType.FISHERY : ConsumerType.POULTRY);
 
+        validateConsumerTypeAndSpecies(consumerType, request.getSpecies());
+
         UUID resolvedTemplateId = resolveOrAttachDefaultTemplate(
                 farmId, request.getSpecies(), request.getFormulaTemplateId());
 
@@ -302,6 +315,31 @@ public class DemandForecastServiceImpl implements DemandForecastService {
     @Override
     public ProduceFeedFromForecastResponse replayByKey(UUID farmId, String idempotencyKey) {
         return productionService.replayByKey(farmId, idempotencyKey);
+    }
+
+    private void validateConsumerTypeAndSpecies(ConsumerType consumerType, String species) {
+        if (consumerType == null || species == null || species.isBlank()) {
+            return; // downstream validators handle null/blank
+        }
+        String s = species.trim().toUpperCase();
+
+        boolean isPoultry = POULTRY_SPECIES.contains(s);
+        boolean isFishery = FISHERY_SPECIES.contains(s);
+
+        if (isPoultry && consumerType != ConsumerType.POULTRY) {
+            throw new BusinessException(
+                    "Species '" + species + "' is a poultry species and requires "
+                            + "consumer type POULTRY (got " + consumerType + "). "
+                            + "Change the consumer type to POULTRY, or pick a fishery "
+                            + "species (e.g. TILAPIA, CATFISH).");
+        }
+        if (isFishery && consumerType != ConsumerType.FISHERY) {
+            throw new BusinessException(
+                    "Species '" + species + "' is a fishery species and requires "
+                            + "consumer type FISHERY (got " + consumerType + "). "
+                            + "Change the consumer type to FISHERY, or pick a poultry "
+                            + "species (e.g. BROILER, LAYER).");
+        }
     }
 
     private void prefillFromPond(DemandForecastRequest request, UUID farmId) {

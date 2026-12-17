@@ -32,13 +32,83 @@ public interface FisheryHarvestRepository extends JpaRepository<Harvest, UUID> {
             @Param("to") LocalDate to);
 
     @Query("SELECT h FROM FisheryHarvest h WHERE h.farmId = :farmId " +
-            "AND (:pondId IS NULL OR h.pondId = :pondId) " +
-            "AND (:from IS NULL OR h.harvestedAt >= :from) " +
-            "AND (:to IS NULL OR h.harvestedAt <= :to)")
-    Page<Harvest> findByFarmWithFilters(
+            "AND h.pondId = :pondId " +
+            "AND h.harvestedAt >= :from AND h.harvestedAt <= :to " +
+            "ORDER BY h.harvestedAt DESC, h.createdAt DESC")
+    Page<Harvest> findByFarmAndPondInRange(
             @Param("farmId") UUID farmId,
             @Param("pondId") UUID pondId,
             @Param("from") LocalDate from,
             @Param("to") LocalDate to,
             Pageable pageable);
+
+    @Query("SELECT h FROM FisheryHarvest h WHERE h.farmId = :farmId " +
+            "AND h.pondId = :pondId " +
+            "AND h.harvestedAt >= :from " +
+            "ORDER BY h.harvestedAt DESC, h.createdAt DESC")
+    Page<Harvest> findByFarmAndPondFrom(
+            @Param("farmId") UUID farmId,
+            @Param("pondId") UUID pondId,
+            @Param("from") LocalDate from,
+            Pageable pageable);
+
+    @Query("SELECT h FROM FisheryHarvest h WHERE h.farmId = :farmId " +
+            "AND h.pondId = :pondId " +
+            "AND h.harvestedAt <= :to " +
+            "ORDER BY h.harvestedAt DESC, h.createdAt DESC")
+    Page<Harvest> findByFarmAndPondTo(
+            @Param("farmId") UUID farmId,
+            @Param("pondId") UUID pondId,
+            @Param("to") LocalDate to,
+            Pageable pageable);
+
+    @Query("SELECT h FROM FisheryHarvest h WHERE h.farmId = :farmId " +
+            "AND h.pondId = :pondId " +
+            "ORDER BY h.harvestedAt DESC, h.createdAt DESC")
+    Page<Harvest> findByFarmAndPond(
+            @Param("farmId") UUID farmId,
+            @Param("pondId") UUID pondId,
+            Pageable pageable);
+
+    @Query("SELECT h FROM FisheryHarvest h WHERE h.farmId = :farmId " +
+            "AND h.harvestedAt >= :from AND h.harvestedAt <= :to " +
+            "ORDER BY h.harvestedAt DESC, h.createdAt DESC")
+    Page<Harvest> findByFarmInRange(
+            @Param("farmId") UUID farmId,
+            @Param("from") LocalDate from,
+            @Param("to") LocalDate to,
+            Pageable pageable);
+
+    @Query("SELECT h FROM FisheryHarvest h WHERE h.farmId = :farmId " +
+            "AND h.harvestedAt >= :from " +
+            "ORDER BY h.harvestedAt DESC, h.createdAt DESC")
+    Page<Harvest> findByFarmFrom(
+            @Param("farmId") UUID farmId,
+            @Param("from") LocalDate from,
+            Pageable pageable);
+
+    @Query("SELECT h FROM FisheryHarvest h WHERE h.farmId = :farmId " +
+            "AND h.harvestedAt <= :to " +
+            "ORDER BY h.harvestedAt DESC, h.createdAt DESC")
+    Page<Harvest> findByFarmTo(
+            @Param("farmId") UUID farmId,
+            @Param("to") LocalDate to,
+            Pageable pageable);
+
+    default Page<Harvest> findByFarmWithFilters(UUID farmId,
+                                                UUID pondId,
+                                                LocalDate from,
+                                                LocalDate to,
+                                                Pageable pageable) {
+        if (pondId != null) {
+            if (from != null && to != null) return findByFarmAndPondInRange(farmId, pondId, from, to, pageable);
+            if (from != null)                return findByFarmAndPondFrom(farmId, pondId, from, pageable);
+            if (to != null)                  return findByFarmAndPondTo(farmId, pondId, to, pageable);
+            return findByFarmAndPond(farmId, pondId, pageable);
+        }
+        if (from != null && to != null) return findByFarmInRange(farmId, from, to, pageable);
+        if (from != null)                return findByFarmFrom(farmId, from, pageable);
+        if (to != null)                  return findByFarmTo(farmId, to, pageable);
+        return findByFarmId(farmId, pageable);
+    }
 }

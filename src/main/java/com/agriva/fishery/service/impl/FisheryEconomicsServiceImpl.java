@@ -60,7 +60,7 @@ public class FisheryEconomicsServiceImpl implements FisheryEconomicsService {
                         .from(from).to(to);
 
         List<Harvest> harvests = harvestRepository
-                .findByFarmWithFilters(farmId, pondId, from, to, Pageable.unpaged())
+                .findByFarmAndPondInRange(farmId, pondId, from, to, Pageable.unpaged())
                 .getContent();
         long harvestedCount = harvests.stream()
                 .mapToLong(h -> h.getQuantity() == null ? 0L : h.getQuantity())
