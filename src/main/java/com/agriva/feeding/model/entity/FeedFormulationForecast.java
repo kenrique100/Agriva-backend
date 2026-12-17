@@ -7,6 +7,7 @@ import jakarta.persistence.*;
 import lombok.*;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.UUID;
 
@@ -42,8 +43,38 @@ public class FeedFormulationForecast extends AuditableEntity {
     @Column(name = "growth_stage", length = 30)
     private String growthStage;
 
+    @Column(name = "number_of_head")
+    private Long numberOfHead;
+
+    @Column(name = "initial_weight_kg", precision = 19, scale = 4)
+    private BigDecimal initialWeightKg;
+
+    @Column(name = "target_weight_kg", precision = 19, scale = 4)
+    private BigDecimal targetWeightKg;
+
+    @Column(name = "water_temperature_c", precision = 6, scale = 2)
+    private BigDecimal waterTemperatureC;
+
+    @Column(name = "target_cp_value", precision = 6, scale = 2)
+    private BigDecimal targetCpValue;
+
     @Column(name = "target_quantity_kg", nullable = false, precision = 19, scale = 4)
     private BigDecimal targetQuantityKg;
+
+    @Column(name = "formulation_name", length = 100)
+    private String formulationName;
+
+    @Column(name = "production_date")
+    private LocalDate productionDate;
+
+    @Column(name = "computed_cp_value", precision = 6, scale = 2)
+    private BigDecimal computedCpValue;
+
+    @Column(name = "growth_stages_json", columnDefinition = "TEXT")
+    private String growthStagesJson;
+
+    @Column(name = "total_requirements_json", columnDefinition = "TEXT")
+    private String totalRequirementsJson;
 
     @Column(nullable = false, length = 40)
     private String provider;
@@ -84,6 +115,12 @@ public class FeedFormulationForecast extends AuditableEntity {
 
     @Column(name = "approved_at")
     private LocalDateTime approvedAt;
+
+    @Column(name = "produced_formulation_id")
+    private UUID producedFormulationId;
+
+    @Column(name = "produced_batch_id")
+    private UUID producedBatchId;
 
     @Column(name = "retry_count", nullable = false)
     @Builder.Default

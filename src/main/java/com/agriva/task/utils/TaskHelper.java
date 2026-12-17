@@ -1,11 +1,14 @@
 package com.agriva.task.utils;
 
+import com.agriva.identity.models.entity.User;
+import com.agriva.identity.repository.AuthRepository;
 import com.agriva.personnel.models.entity.Personnel;
 import com.agriva.personnel.repository.PersonnelRepository;
 import com.agriva.shared.exception.BusinessException;
 import com.agriva.shared.exception.PersonnelAccessDeniedException;
 import com.agriva.shared.exception.PersonnelNotFoundException;
 import com.agriva.shared.exception.TaskNotFoundException;
+import com.agriva.shared.security.RoleConstants;
 import com.agriva.task.model.entity.Task;
 import com.agriva.task.model.enums.TaskStatus;
 import com.agriva.task.repository.TaskRepository;
@@ -29,6 +32,7 @@ public class TaskHelper {
 
     private final TaskRepository taskRepository;
     private final PersonnelRepository personnelRepository;
+    private final AuthRepository authRepository;
 
     public Task load(UUID id, UUID farmId) {
         return taskRepository.findByIdAndFarmIdLive(id, farmId)
@@ -53,10 +57,18 @@ public class TaskHelper {
         }
     }
 
+    public boolean isAdminPersonnel(Personnel p) {
+        if (p == null || p.getUserId() == null) return false;
+        return authRepository.findById(p.getUserId())
+                .map(u -> RoleConstants.ADMIN.equals(u.getRole()))
+                .orElse(false);
+    }
+
     public List<Personnel> loadAllActiveStaff() {
         return personnelRepository.findAll().stream()
                 .filter(p -> p.getDeletedAt() == null)
                 .filter(p -> !Boolean.TRUE.equals(p.getIsFarmOwner()))
+                .filter(p -> !isAdminPersonnel(p))
                 .toList();
     }
 

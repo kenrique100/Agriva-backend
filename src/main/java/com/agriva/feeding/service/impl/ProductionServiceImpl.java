@@ -6,12 +6,10 @@ import com.agriva.feeding.config.FeedingProperties;
 import com.agriva.feeding.mapper.FeedBatchMapper;
 import com.agriva.feeding.mapper.FormulationMapper;
 import com.agriva.feeding.model.dto.request.FormulationRequest;
+import com.agriva.feeding.model.dto.request.ProduceFeedFromAiForecastRequest;
 import com.agriva.feeding.model.dto.request.ProduceFeedFromForecastRequest;
 import com.agriva.feeding.model.dto.request.ProductionRequest;
-import com.agriva.feeding.model.dto.response.FarmStoreResponse;
-import com.agriva.feeding.model.dto.response.FeedBatchResponse;
-import com.agriva.feeding.model.dto.response.FormulationResponse;
-import com.agriva.feeding.model.dto.response.ProduceFeedFromForecastResponse;
+import com.agriva.feeding.model.dto.response.*;
 import com.agriva.feeding.model.entity.*;
 import com.agriva.feeding.repository.*;
 import com.agriva.feeding.service.FeedLotService;
@@ -206,6 +204,104 @@ public class ProductionServiceImpl implements ProductionService {
                 lot.getId(), lot.getLotCode(), newBalance);
 
         return feedBatchMapper.toResponse(lot);
+    }
+
+    @Override
+    @Transactional
+    public ProduceFeedFromAiForecastResponse produceFromAiForecast(
+            FeedFormulationForecast forecast,
+            List<FeedFormulationForecastLine> aiLines,
+            ProduceFeedFromAiForecastRequest request,
+            UUID farmId,
+            UUID userId,
+            String idempotencyKey) {
+
+        if (idempotencyKey != null && !idempotencyKey.isBlank()) {
+            var existing = feedBatchRepository.findByIdempotencyKeyAndFarmId(idempotencyKey, farmId);
+            if (existing.isPresent()) {
+                return replayAi(existing.get(), farmId);
+            }
+        }
+
+        BigDecimal formulatedTotal = aiLines.stream()
+                .map(l -> l.getCalculatedQuantityKg() == null ? BigDecimal.ZERO : l.getCalculatedQuantityKg())
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        if (formulatedTotal.signum() <= 0) {
+            throw new BusinessException("AI forecast has no quantities — cannot produce");
+        }
+
+        BigDecimal producedKg = request.getProducedKg() != null && request.getProducedKg().signum() > 0
+                ? request.getProducedKg() : formulatedTotal;
+
+        // Build CUSTOM formulation from AI lines
+        FormulationRequest formReq = new FormulationRequest();
+        formReq.setName(request.getFormulationName() != null && !request.getFormulationName().isBlank()
+                ? request.getFormulationName().trim()
+                : (forecast.getFormulationName() != null
+                   ? forecast.getFormulationName()
+                   : autoFormulationNameFromAi(forecast)));
+        formReq.setTargetSpecies(forecast.getSpecies());
+        formReq.setMode(FormulationMode.CUSTOM);
+        formReq.setTargetQuantityKg(formulatedTotal);
+        formReq.setTargetCpValue(forecast.getTargetCpValue());
+        formReq.setConsumerType(forecast.getConsumerType());
+        formReq.setProductionType(forecast.getProductionType());
+        formReq.setGrowthStage(forecast.getGrowthStage());
+        formReq.setFormulaTemplateId(null);
+        formReq.setForecastId(null);
+        formReq.setLines(aiLines.stream()
+                .map(l -> {
+                    FormulationRequest.Line reqLine = new FormulationRequest.Line();
+                    reqLine.setIngredientId(l.getIngredientId());
+                    reqLine.setQuantityKg(l.getCalculatedQuantityKg());
+                    return reqLine;
+                })
+                .collect(Collectors.toList()));
+
+        FormulationResponse formulationResp = formulationService.createFormulation(
+                formReq, farmId, userId);
+
+        LocalDate productionDate = request.getProductionDate() != null
+                ? request.getProductionDate() : LocalDate.now();
+
+        ProductionRequest prodReq = new ProductionRequest();
+        prodReq.setFormulationId(formulationResp.getId());
+        prodReq.setProducedKg(producedKg);
+        prodReq.setProductionDate(productionDate);
+        prodReq.setNotes(request.getNotes());
+        prodReq.setIdempotencyKey(
+                (idempotencyKey != null && !idempotencyKey.isBlank()) ? idempotencyKey : null);
+
+        FeedBatchResponse batchResp = produce(prodReq, farmId, userId);
+
+        log.info("Produce-from-AI success: aiForecast={} formulation={} batch={} producedKg={}",
+                forecast.getId(), formulationResp.getId(), batchResp.getId(), producedKg);
+
+        return ProduceFeedFromAiForecastResponse.builder()
+                .formulation(formulationResp)
+                .feedBatch(batchResp)
+                .replayed(false)
+                .build();
+    }
+
+    private ProduceFeedFromAiForecastResponse replayAi(FeedBatch batch, UUID farmId) {
+        Formulation formulation = formulationRepository
+                .findByIdAndFarmIdLive(batch.getFormulationId(), farmId)
+                .orElseThrow(() -> new IllegalStateException(
+                        "Replay: batch " + batch.getId() + " references missing formulation"));
+        List<FormulationLine> lines = formulationLineRepository
+                .findByFormulationIdOrderByPercentageDesc(formulation.getId());
+        return ProduceFeedFromAiForecastResponse.builder()
+                .formulation(formulationMapper.toResponse(formulation, lines))
+                .feedBatch(feedBatchMapper.toResponse(batch))
+                .replayed(true)
+                .build();
+    }
+
+    private String autoFormulationNameFromAi(FeedFormulationForecast forecast) {
+        String ts = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"));
+        String shortId = forecast.getId().toString().substring(0, 8);
+        return forecast.getSpecies() + " AI " + shortId + "-" + ts;
     }
 
     @Override

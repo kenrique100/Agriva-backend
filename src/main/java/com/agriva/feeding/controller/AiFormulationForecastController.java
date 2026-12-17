@@ -1,7 +1,9 @@
 package com.agriva.feeding.controller;
 
 import com.agriva.feeding.model.dto.request.AiFormulationForecastRequest;
+import com.agriva.feeding.model.dto.request.ProduceFeedFromAiForecastRequest;
 import com.agriva.feeding.model.dto.response.AiFormulationForecastResponse;
+import com.agriva.feeding.model.dto.response.ProduceFeedFromAiForecastResponse;
 import com.agriva.feeding.service.AiFormulationForecastService;
 import com.agriva.shared.models.dto.PageResponse;
 import com.agriva.shared.security.AuthenticatedUser;
@@ -21,7 +23,7 @@ import java.util.UUID;
 @RestController
 @RequestMapping("/api/v1/feeding/formulation-forecasts")
 @RequiredArgsConstructor
-@ConditionalOnProperty(name = "agriva.feeding.ai.enabled", havingValue = "true")
+@ConditionalOnProperty(name = "agriva.feeding.ai.enabled", havingValue = "true", matchIfMissing = true)
 public class AiFormulationForecastController {
 
     private final AiFormulationForecastService forecastService;
@@ -76,5 +78,18 @@ public class AiFormulationForecastController {
             @PathVariable UUID id) {
         return ResponseEntity.status(HttpStatus.ACCEPTED)
                 .body(forecastService.retry(id, u.farmId(), u.userId()));
+    }
+
+    @PostMapping("/{id}/produce-feed")
+    @PreAuthorize("hasAnyRole('MASTER','ADMIN')")
+    public ResponseEntity<ProduceFeedFromAiForecastResponse> produceFeed(
+            @AuthenticationPrincipal AuthenticatedUser u,
+            @PathVariable UUID id,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
+            @Valid @RequestBody ProduceFeedFromAiForecastRequest request) {
+        ProduceFeedFromAiForecastResponse resp = forecastService.produceFromAiForecast(
+                id, request, u.farmId(), u.userId(), idempotencyKey);
+        HttpStatus status = resp.isReplayed() ? HttpStatus.OK : HttpStatus.CREATED;
+        return ResponseEntity.status(status).body(resp);
     }
 }

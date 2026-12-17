@@ -1,6 +1,7 @@
 package com.agriva.feeding.ai;
 
 import com.agriva.feeding.model.enums.NutrientCode;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
@@ -13,6 +14,7 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 @Component
+@ConditionalOnProperty(name = "agriva.feeding.ai.enabled", havingValue = "true", matchIfMissing = true)
 public class FeedAiValidator {
 
     private static final BigDecimal HUNDRED = new BigDecimal("100");

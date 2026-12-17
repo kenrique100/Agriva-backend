@@ -26,14 +26,17 @@ public class TaskExcelParser {
     private static final int HEADER_ROW = 0;
 
     private final PersonnelRepository personnelRepo;
+    private final TaskHelper helper;
 
     public List<ParsedRow> parse(InputStream in, UUID farmId) {
         List<ParsedRow> rows = new ArrayList<>();
         DataFormatter fmt = new DataFormatter();
 
+        // Staff-only, non-owner, non-admin (Stage 3 + Stage 8).
         Map<String, Personnel> byEmail = new HashMap<>();
-        // Staff-only — the farm owner is not assignable (Stage 3).
         for (Personnel p : personnelRepo.findAllStaffByFarmIdLive(farmId)) {
+            if (Boolean.TRUE.equals(p.getIsFarmOwner())) continue;
+            if (helper.isAdminPersonnel(p)) continue;
             if (p.getEmail() != null) byEmail.put(p.getEmail().toLowerCase(), p);
         }
 

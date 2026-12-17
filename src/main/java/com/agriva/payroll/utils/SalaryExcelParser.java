@@ -1,7 +1,10 @@
 package com.agriva.payroll.utils;
 
+import com.agriva.identity.models.entity.User;
+import com.agriva.identity.repository.AuthRepository;
 import com.agriva.payroll.model.dto.requests.SalaryPaymentRequest;
 import com.agriva.shared.port.PersonnelLookupPort;
+import com.agriva.shared.security.RoleConstants;
 import com.agriva.shared.utils.ExcelCellReader;
 import com.agriva.shared.exception.ExcelProcessingException;
 import lombok.RequiredArgsConstructor;
@@ -11,6 +14,7 @@ import org.springframework.stereotype.Component;
 
 import java.io.InputStream;
 import java.util.*;
+import java.util.stream.Collectors;
 
 @Component
 @RequiredArgsConstructor
@@ -18,14 +22,25 @@ public class SalaryExcelParser {
 
     private static final int HEADER_ROW = 0;
     private final PersonnelLookupPort personnelLookupPort;
+    private final AuthRepository authRepository;
 
     public List<ParsedRow> parse(InputStream in, UUID farmId) {
         List<ParsedRow> rows = new ArrayList<>();
         DataFormatter fmt = new DataFormatter();
 
+        // Stage 8 — Admin users must never receive salaries.
+        Set<String> adminEmails = authRepository.findByRoleLive(RoleConstants.ADMIN).stream()
+                .map(User::getEmail)
+                .filter(Objects::nonNull)
+                .map(String::toLowerCase)
+                .collect(Collectors.toSet());
+
+        // Build assignable-personnel map, excluding admin users.
         Map<String, PersonnelLookupPort.PersonnelInfo> byEmail = new HashMap<>();
         for (PersonnelLookupPort.PersonnelInfo p : personnelLookupPort.findAllByFarmId(farmId)) {
-            if (p.email() != null) byEmail.put(p.email().toLowerCase(), p);
+            if (p.email() == null) continue;
+            if (adminEmails.contains(p.email().toLowerCase())) continue;
+            byEmail.put(p.email().toLowerCase(), p);
         }
 
         try (Workbook wb = new XSSFWorkbook(in)) {
@@ -56,7 +71,11 @@ public class SalaryExcelParser {
                             getCell(row, colMap, "personnel_email"));
                     if (email == null || email.isBlank())
                         throw new ExcelProcessingException("personnel_email is required");
-                    PersonnelLookupPort.PersonnelInfo p = byEmail.get(email.trim().toLowerCase());
+                    String emailLower = email.trim().toLowerCase();
+                    if (adminEmails.contains(emailLower))
+                        throw new ExcelProcessingException(
+                                "Admin users cannot receive a salary: " + email);
+                    PersonnelLookupPort.PersonnelInfo p = byEmail.get(emailLower);
                     if (p == null)
                         throw new ExcelProcessingException("Personnel not found: " + email);
                     req.setPersonnelId(p.id());

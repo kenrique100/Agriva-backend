@@ -21,6 +21,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Duration;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
@@ -88,12 +89,16 @@ public class StagedCropCycleProcessingServiceImpl implements StagedCropCycleProc
         Crop crop = cropRepo.findByIdAndFarmId(req.getCropId(), s.getFarmId())
                 .orElseThrow(() -> new IllegalStateException("Crop not found: " + req.getCropId()));
 
+        LocalDate expectedHarvest = req.getExpectedHarvestDate() != null
+                ? req.getExpectedHarvestDate()
+                : CropCycleRules.expectedHarvestFor(crop, req.getPlantingDate());
+
         CropCycle cycle = CropCycle.builder()
                 .farmId(s.getFarmId())
                 .field(field)
                 .crop(crop)
                 .plantingDate(req.getPlantingDate())
-                .expectedHarvestDate(CropCycleRules.expectedHarvestFor(crop, req.getPlantingDate()))
+                .expectedHarvestDate(expectedHarvest)
                 .status(CropCycleRules.initialStatus())
                 .notes(req.getNotes())
                 .build();

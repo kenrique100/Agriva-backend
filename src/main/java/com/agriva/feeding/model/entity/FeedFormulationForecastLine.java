@@ -25,6 +25,12 @@ public class FeedFormulationForecastLine {
     @Column(name = "ingredient_id", nullable = false)
     private UUID ingredientId;
 
+    @Column(name = "ingredient_name", length = 120)
+    private String ingredientName;
+
+    @Column(name = "crude_protein_pct", precision = 6, scale = 2)
+    private BigDecimal crudeProteinPct;
+
     @Column(name = "inclusion_percent", nullable = false, precision = 7, scale = 4)
     private BigDecimal inclusionPercent;
 

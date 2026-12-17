@@ -53,10 +53,14 @@ public class CropCycleServiceImpl implements CropCycleService {
         Field field = cycleValidator.loadField(req.getFieldId(), farmId);
         Crop crop = cycleValidator.loadCrop(req.getCropId(), farmId);
 
+        LocalDate expectedHarvest = req.getExpectedHarvestDate() != null
+                ? req.getExpectedHarvestDate()
+                : CropCycleRules.expectedHarvestFor(crop, req.getPlantingDate());
+
         CropCycle cycle = CropCycle.builder()
                 .farmId(farmId).field(field).crop(crop)
                 .plantingDate(req.getPlantingDate())
-                .expectedHarvestDate(CropCycleRules.expectedHarvestFor(crop, req.getPlantingDate()))
+                .expectedHarvestDate(expectedHarvest)
                 .status(CropCycleRules.initialStatus())
                 .notes(req.getNotes())
                 .build();
