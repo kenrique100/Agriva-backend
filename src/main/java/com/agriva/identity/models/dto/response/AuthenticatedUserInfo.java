@@ -10,8 +10,4 @@ public record AuthenticatedUserInfo(
         String role,
         String preferredCurrency
 ) {
-    public AuthenticatedUserInfo(UUID userId, UUID farmId, String email,
-                                 String username, String role) {
-        this(userId, farmId, email, username, role, null);
-    }
 }

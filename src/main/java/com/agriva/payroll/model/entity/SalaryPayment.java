@@ -1,6 +1,7 @@
 package com.agriva.payroll.model.entity;
 
 import com.agriva.payroll.model.enums.SalaryPaymentStatus;
+import com.agriva.shared.models.enums.Currency;
 import jakarta.persistence.*;
 import lombok.*;
 import org.hibernate.annotations.CreationTimestamp;
@@ -14,11 +15,8 @@ import java.util.UUID;
 @Table(name = "salary_payments",
         uniqueConstraints = @UniqueConstraint(name = "ux_salary_payments_ref",
                 columnNames = "payment_reference"))
-@Getter
-@Setter
-@Builder
-@NoArgsConstructor
-@AllArgsConstructor
+@Getter @Setter @Builder
+@NoArgsConstructor @AllArgsConstructor
 @EqualsAndHashCode(onlyExplicitlyIncluded = true)
 @ToString
 public class SalaryPayment {
@@ -36,6 +34,11 @@ public class SalaryPayment {
 
     @Column(nullable = false, precision = 19, scale = 4)
     private BigDecimal amount;
+
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 8)
+    @Builder.Default
+    private Currency currency = Currency.XAF;
 
     @Column(name = "payment_date", nullable = false)
     private LocalDate paymentDate;

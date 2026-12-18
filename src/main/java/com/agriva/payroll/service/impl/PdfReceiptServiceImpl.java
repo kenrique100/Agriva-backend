@@ -3,6 +3,7 @@ package com.agriva.payroll.service.impl;
 import com.agriva.payroll.model.dto.response.SalaryReceiptLineItem;
 import com.agriva.payroll.model.dto.response.SalaryReceiptResponse;
 import com.agriva.payroll.service.PdfReceiptService;
+import com.agriva.shared.models.enums.Currency;
 import com.google.zxing.BarcodeFormat;
 import com.google.zxing.client.j2se.MatrixToImageWriter;
 import com.google.zxing.common.BitMatrix;
@@ -38,8 +39,8 @@ public class PdfReceiptServiceImpl implements PdfReceiptService {
     private static final float PAGE_W = 595f;
     private static final float PAGE_H = 842f;
     private static final float MARGIN = 40f;
-    private static final float CONTENT_W = PAGE_W - 2 * MARGIN;   // 515
-    private static final float RIGHT = PAGE_W - MARGIN;           // 555
+    private static final float CONTENT_W = PAGE_W - 2 * MARGIN;
+    private static final float RIGHT = PAGE_W - MARGIN;
     private static final Color BRAND_DARK  = new Color(14, 59, 44);
     private static final Color BRAND_GREEN = new Color(31, 143, 95);
     private static final Color ACCENT_GOLD = new Color(232, 163, 61);
@@ -54,7 +55,7 @@ public class PdfReceiptServiceImpl implements PdfReceiptService {
     private static final PDFont BOLD    = PDType1Font.HELVETICA_BOLD;
     private static final PDFont OBLIQUE = PDType1Font.HELVETICA_OBLIQUE;
     private static final PDFont SIGN    = PDType1Font.TIMES_ITALIC;
-    private static final String FALLBACK_CURRENCY = "XAF";   // only when the DTO lacks one
+    private static final String FALLBACK_CURRENCY = "XAF";
     private static final float ROW_H = 22f;
     private static final int MAX_FULL_ROWS = 5;
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("dd MMM yyyy", Locale.ENGLISH);
@@ -118,14 +119,34 @@ public class PdfReceiptServiceImpl implements PdfReceiptService {
     private void drawNetPayCard(PDPageContentStream c, SalaryReceiptResponse r) throws IOException {
         roundRect(c, 40, 136, CONTENT_W, 84, 12, GREEN_SOFT, LINE);
         text(c, "NET PAY", 60, 152, BOLD, 8, MUTED, 1f);
-        String amount = r.getAmount() == null ? "0.00" : String.format(Locale.US, "%,.2f", r.getAmount());
 
-        // D3: use the currency carried by the DTO.
-        String currencyLabel = r.getCurrency() != null
-                ? r.getCurrency().name()
-                : FALLBACK_CURRENCY;
+        Currency displayCur = r.getDisplayCurrency() != null
+                ? r.getDisplayCurrency()
+                : r.getCurrency();
+        BigDecimal displayAmount = (r.isConversionAvailable() && r.getConvertedAmount() != null)
+                ? r.getConvertedAmount()
+                : r.getAmount();
+        if (displayAmount == null) displayAmount = BigDecimal.ZERO;
 
+        String currencyLabel = displayCur != null ? displayCur.name() : FALLBACK_CURRENCY;
+        String amount = String.format(Locale.US, "%,.2f", displayAmount);
         text(c, currencyLabel + " " + amount, 60, 166, BOLD, 30, BRAND_GREEN, 0);
+
+        if (r.isConversionAvailable()
+                && r.getCurrency() != null && displayCur != null
+                && r.getCurrency() != displayCur
+                && r.getExchangeRate() != null) {
+            String note = String.format(Locale.US,
+                    "Original: %s %,.2f  ·  1 %s = %s %s  ·  Rate date %s",
+                    r.getCurrency().name(),
+                    r.getAmount() != null ? r.getAmount() : BigDecimal.ZERO,
+                    r.getCurrency().name(),
+                    r.getExchangeRate().stripTrailingZeros().toPlainString(),
+                    displayCur.name(),
+                    date(r.getExchangeRateDate()));
+            text(c, fit(REGULAR, 7, note, CONTENT_W - 40),
+                    60, 211, REGULAR, 7, MUTED, 0);
+        }
 
         String status = safe(r.getStatus()).toUpperCase(Locale.ROOT);
         float pillW = width(BOLD, 8.5f, status) + 24;
@@ -154,24 +175,8 @@ public class PdfReceiptServiceImpl implements PdfReceiptService {
         text(c, "PERFORMANCE & PRODUCTIVITY", 50, 368, BOLD, 8.5f, BRAND_GREEN, 1f);
         textRight(c, "Last 30 days · as of " + date(LocalDate.now()), RIGHT, 368, REGULAR, 8, MUTED);
 
-        String avgLabel = "no work recorded";
-        if (r.getWorkingDays() != null && r.getWorkingDays() > 0 && r.getTotalActualHours() != null) {
-            double avg = r.getTotalActualHours().doubleValue() / r.getWorkingDays();
-            avgLabel = String.format(Locale.US, "%.1f h / day avg", avg);
-        }
-
-        String varianceLabel = "no target";
-        if (r.getTotalActualHours() != null && r.getTotalExpectedHours() != null) {
-            BigDecimal v = r.getTotalActualHours().subtract(r.getTotalExpectedHours());
-            double dv = v.doubleValue();
-            if (Math.abs(dv) < 0.5) {
-                varianceLabel = "matches target";
-            } else if (dv > 0) {
-                varianceLabel = String.format(Locale.US, "%.1f h above target", dv);
-            } else {
-                varianceLabel = String.format(Locale.US, "%.1f h below target", Math.abs(dv));
-            }
-        }
+        String avgLabel = buildAvgLabel(r.getWorkingDays(), r.getTotalActualHours());
+        String varianceLabel = buildVarianceLabel(r.getTotalActualHours(), r.getTotalExpectedHours());
 
         String tier = productivityTier(r.getOverallProductivity());
         Color tierCol = tierColor(r.getOverallProductivity());
@@ -228,6 +233,29 @@ public class PdfReceiptServiceImpl implements PdfReceiptService {
         drawBreakdownChip(c, 171.25f, String.valueOf(tb.onTarget), "ON TARGET · 90-100%",   BRAND_GREEN);
         drawBreakdownChip(c, 302.5f,  String.valueOf(tb.overtime), "OVERTIME · >100%",      ACCENT_GOLD);
         drawBreakdownChip(c, 433.75f, String.valueOf(tb.under),    "UNDER BUDGET · <90%",   DANGER);
+    }
+
+    private static String buildAvgLabel(Integer workingDays, BigDecimal totalActualHours) {
+        if (workingDays != null && workingDays > 0 && totalActualHours != null) {
+            double avg = totalActualHours.doubleValue() / workingDays;
+            return String.format(Locale.US, "%.1f h / day avg", avg);
+        }
+        return "no work recorded";
+    }
+
+    private static String buildVarianceLabel(BigDecimal totalActualHours, BigDecimal totalExpectedHours) {
+        if (totalActualHours == null || totalExpectedHours == null) {
+            return "no target";
+        }
+        BigDecimal v = totalActualHours.subtract(totalExpectedHours);
+        double dv = v.doubleValue();
+        if (Math.abs(dv) < 0.5) {
+            return "matches target";
+        }
+        if (dv > 0) {
+            return String.format(Locale.US, "%.1f h above target", dv);
+        }
+        return String.format(Locale.US, "%.1f h below target", Math.abs(dv));
     }
 
     private void drawRichKpiCard(PDPageContentStream c, float x, String label, String value,
@@ -453,12 +481,12 @@ public class PdfReceiptServiceImpl implements PdfReceiptService {
     }
 
     private static Color statusColor(String status) {
-        switch (status) {
-            case "PROCESSED": return BRAND_GREEN;
-            case "PENDING":   return ACCENT_GOLD;
-            case "FAILED":    return DANGER;
-            default:          return MUTED;
-        }
+        return switch (status) {
+            case "PROCESSED" -> BRAND_GREEN;
+            case "PENDING" -> ACCENT_GOLD;
+            case "FAILED" -> DANGER;
+            default -> MUTED;
+        };
     }
 
     private static String safe(String s) { return s == null || s.isBlank() ? "-" : s; }
@@ -473,7 +501,7 @@ public class PdfReceiptServiceImpl implements PdfReceiptService {
 
     private static double ratio(BigDecimal percent) {
         if (percent == null) return 0;
-        return Math.max(0, Math.min(1, percent.doubleValue() / 100.0));
+        return Math.clamp(percent.doubleValue() / 100.0, 0, 1);
     }
 
     private static String capitalize(String s) {

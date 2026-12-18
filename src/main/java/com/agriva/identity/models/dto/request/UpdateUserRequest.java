@@ -20,13 +20,21 @@ public class UpdateUserRequest {
     private String username;
 
     private String role;
+
     private Gender gender;
+
     private LocalDate dateOfBirth;
+
     private String phoneNumber;
+
     private String address;
+
     private String city;
+
     private String state;
+
     private String country;
+
     private String postalCode;
 
     @Size(min = 3, max = 3, message = "Preferred currency must be a 3-letter ISO code")

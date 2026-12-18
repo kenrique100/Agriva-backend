@@ -1,6 +1,5 @@
 package com.agriva.finance.service.impl;
 
-import com.agriva.finance.mapper.TransactionMapper;
 import com.agriva.finance.model.dto.request.TransactionRequest;
 import com.agriva.finance.model.dto.response.TransactionResponse;
 import com.agriva.finance.model.dto.response.TransactionSummaryResponse;
@@ -14,8 +13,11 @@ import com.agriva.finance.service.TransactionSummaryCalculator;
 import com.agriva.finance.utils.FinanceCsvExporter;
 import com.agriva.finance.utils.FinanceReferenceGenerator;
 import com.agriva.identity.port.FinanceUserLookupPort;
+import com.agriva.shared.currency.CurrencyConversionResult;
+import com.agriva.shared.currency.CurrencyConversionService;
 import com.agriva.shared.exception.BusinessException;
 import com.agriva.shared.exception.TransactionNotFoundException;
+import com.agriva.shared.models.enums.Currency;
 import com.agriva.shared.models.ref.UserRef;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -44,10 +46,10 @@ public class TransactionServiceImpl implements TransactionService {
     private final TransactionRepository txRepo;
     private final IncomeRepository incomeRepo;
     private final FinanceUserLookupPort userLookupPort;
-    private final TransactionMapper mapper;
     private final FinanceReferenceGenerator refGenerator;
     private final TransactionSummaryCalculator summaryCalculator;
     private final FinanceCsvExporter csvExporter;
+    private final CurrencyConversionService conversionService;
 
     @Override
     @Transactional
@@ -69,26 +71,29 @@ public class TransactionServiceImpl implements TransactionService {
                 .build());
 
         log.info("Transaction {} created for farm {}", tx.getTransactionRef(), farmId);
-        return enrichBatch(List.of(tx)).get(0);
+        Currency target = conversionService.getPreferredCurrency(userId);
+        return enrichBatch(List.of(tx), target).get(0);
     }
 
     @Override
     @Transactional(readOnly = true)
-    public Page<TransactionResponse> list(UUID farmId, Pageable pageable) {
+    public Page<TransactionResponse> list(UUID farmId, Pageable pageable, Currency displayCurrency) {
         Page<Transaction> page = txRepo.findByFarmIdLive(farmId, pageable);
-        List<TransactionResponse> enriched = enrichBatch(page.getContent());
+        Currency target = displayCurrency != null ? displayCurrency : Currency.XAF;
+        List<TransactionResponse> enriched = enrichBatch(page.getContent(), target);
         return page.map(tx -> enriched.get(indexOf(page.getContent(), tx)));
     }
 
     @Override
     @Transactional(readOnly = true)
-    public TransactionResponse get(UUID id, UUID farmId) {
-        return enrichBatch(List.of(load(id, farmId))).get(0);
+    public TransactionResponse get(UUID id, UUID farmId, Currency displayCurrency) {
+        Currency target = displayCurrency != null ? displayCurrency : Currency.XAF;
+        return enrichBatch(List.of(load(id, farmId)), target).get(0);
     }
 
     @Override
     @Transactional
-    public TransactionResponse update(UUID id, TransactionRequest request, UUID farmId) {
+    public TransactionResponse update(UUID id, TransactionRequest request, UUID farmId, Currency displayCurrency) {
         Transaction tx = load(id, farmId);
 
         if (request.getTransactionRef() != null && !request.getTransactionRef().equals(tx.getTransactionRef())) {
@@ -101,7 +106,8 @@ public class TransactionServiceImpl implements TransactionService {
         if (request.getNotes() != null) tx.setNotes(request.getNotes());
 
         Transaction saved = txRepo.save(tx);
-        return enrichBatch(List.of(saved)).get(0);
+        Currency target = displayCurrency != null ? displayCurrency : Currency.XAF;
+        return enrichBatch(List.of(saved), target).get(0);
     }
 
     @Override
@@ -123,7 +129,7 @@ public class TransactionServiceImpl implements TransactionService {
         tx.markPosted();
         Transaction saved = txRepo.save(tx);
         log.info("Transaction {} POSTED for farm {}", saved.getTransactionRef(), farmId);
-        return enrichBatch(List.of(saved)).get(0);
+        return enrichBatch(List.of(saved), Currency.XAF).get(0);
     }
 
     @Override
@@ -136,21 +142,50 @@ public class TransactionServiceImpl implements TransactionService {
         tx.voidTransaction();
         Transaction saved = txRepo.save(tx);
         log.info("Transaction {} VOIDED for farm {}", saved.getTransactionRef(), farmId);
-        return enrichBatch(List.of(saved)).get(0);
+        return enrichBatch(List.of(saved), Currency.XAF).get(0);
     }
 
     @Override
     @Transactional(readOnly = true)
-    public TransactionSummaryResponse summary(UUID id, UUID farmId) {
+    public TransactionSummaryResponse summary(UUID id, UUID farmId, Currency displayCurrency) {
         Transaction tx = load(id, farmId);
         var t = summaryCalculator.forTransaction(tx.getId());
         BigDecimal net = t.netPosition();
-        return new TransactionSummaryResponse(
-                tx.getId(), tx.getTransactionRef(), tx.getStatus().name(),
-                t.income(), t.expense(), t.investment(),
-                net.signum() > 0 ? net : BigDecimal.ZERO,
-                net.signum() < 0 ? net.abs() : BigDecimal.ZERO,
-                net);
+        Currency target = displayCurrency != null ? displayCurrency : Currency.XAF;
+
+        CurrencyConversionResult incomeConv = conversionService.convert(t.income(), Currency.XAF, target);
+        CurrencyConversionResult expenseConv = conversionService.convert(t.expense(), Currency.XAF, target);
+        CurrencyConversionResult investmentConv = conversionService.convert(t.investment(), Currency.XAF, target);
+        CurrencyConversionResult netConv = conversionService.convert(net, Currency.XAF, target);
+
+        BigDecimal netGain = net.signum() > 0 ? net : BigDecimal.ZERO;
+        BigDecimal netLoss = net.signum() < 0 ? net.abs() : BigDecimal.ZERO;
+        CurrencyConversionResult gainConv = conversionService.convert(netGain, Currency.XAF, target);
+        CurrencyConversionResult lossConv = conversionService.convert(netLoss, Currency.XAF, target);
+
+        return TransactionSummaryResponse.builder()
+                .id(tx.getId())
+                .transactionRef(tx.getTransactionRef())
+                .status(tx.getStatus().name())
+                .income(t.income())
+                .expense(t.expense())
+                .investment(t.investment())
+                .netGain(netGain)
+                .netLoss(netLoss)
+                .netPosition(net)
+                .displayCurrency(target.name())
+                .convertedIncome(incomeConv.convertedAmount())
+                .convertedExpense(expenseConv.convertedAmount())
+                .convertedInvestment(investmentConv.convertedAmount())
+                .convertedNetGain(gainConv.convertedAmount())
+                .convertedNetLoss(lossConv.convertedAmount())
+                .convertedNetPosition(netConv.convertedAmount())
+                .exchangeRateDate(netConv.exchangeRateDate())
+                .conversionAvailable(incomeConv.conversionAvailable()
+                        && expenseConv.conversionAvailable()
+                        && investmentConv.conversionAvailable()
+                        && netConv.conversionAvailable())
+                .build();
     }
 
     @Override
@@ -195,20 +230,22 @@ public class TransactionServiceImpl implements TransactionService {
 
     @Override
     @Transactional(readOnly = true)
-    public void exportToCsv(UUID farmId, PrintWriter writer) {
+    public void exportToCsv(UUID farmId, PrintWriter writer, Currency displayCurrency) {
         List<Transaction> txs = txRepo.findByFarmIdLive(farmId, Pageable.unpaged()).getContent();
-        List<TransactionResponse> enriched = enrichBatch(txs);
-        writer.println("Reference,Date,Status,Notes,Recorded By,Total Amount");
+        Currency target = displayCurrency != null ? displayCurrency : Currency.XAF;
+        List<TransactionResponse> enriched = enrichBatch(txs, target);
+        writer.println("Reference,Date,Status,Notes,Recorded By,Total Amount,Display Currency,Converted Total Amount");
         for (TransactionResponse dto : enriched) {
-            writer.printf("%s,%s,%s,%s,%s,%s%n",
+            writer.printf("%s,%s,%s,%s,%s,%s,%s,%s%n",
                     dto.getTransactionRef(), dto.getOccurredAt(), dto.getStatus(),
                     csvExporter.escape(dto.getNotes()),
                     csvExporter.escape(dto.getCreatedByUsername()),
-                    dto.getTotalAmount());
+                    dto.getTotalAmount(), dto.getDisplayCurrency(),
+                    dto.getConvertedTotalAmount());
         }
     }
 
-    private List<TransactionResponse> enrichBatch(List<Transaction> txs) {
+    private List<TransactionResponse> enrichBatch(List<Transaction> txs, Currency displayCurrency) {
         if (txs.isEmpty()) return List.of();
         List<UUID> txIds = txs.stream().map(Transaction::getId).toList();
         Map<UUID, TransactionSummaryCalculator.Totals> totals = summaryCalculator.forTransactions(txIds);
@@ -224,7 +261,28 @@ public class TransactionServiceImpl implements TransactionService {
             String username = creator != null ? creator.username() : "deleted-user";
             String role = creator != null ? creator.role() : "N/A";
             var t = totals.getOrDefault(tx.getId(), new TransactionSummaryCalculator.Totals());
-            return mapper.toResponse(tx, username, role, t.total(), t.primaryType());
+            CurrencyConversionResult conv = conversionService.convert(
+                    t.total(), Currency.XAF, displayCurrency);
+            return TransactionResponse.builder()
+                    .id(tx.getId())
+                    .farmId(tx.getFarmId())
+                    .transactionRef(tx.getTransactionRef())
+                    .occurredAt(tx.getOccurredAt())
+                    .status(tx.getStatus().name())
+                    .notes(tx.getNotes())
+                    .createdByUserId(tx.getCreatedByUserId())
+                    .createdByUsername(username)
+                    .createdByRole(role)
+                    .createdAt(tx.getCreatedAt())
+                    .updatedAt(tx.getUpdatedAt())
+                    .totalAmount(t.total())
+                    .primaryType(t.primaryType())
+                    .displayCurrency(displayCurrency.name())
+                    .convertedTotalAmount(conv.convertedAmount())
+                    .exchangeRate(conv.exchangeRate())
+                    .exchangeRateDate(conv.exchangeRateDate())
+                    .conversionAvailable(conv.conversionAvailable())
+                    .build();
         }).toList();
     }
 

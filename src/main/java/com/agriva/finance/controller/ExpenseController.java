@@ -3,14 +3,17 @@ package com.agriva.finance.controller;
 import com.agriva.finance.model.dto.request.ExpenseRequest;
 import com.agriva.finance.model.dto.response.ExpenseResponse;
 import com.agriva.finance.model.dto.response.ExpenseStagingResponse;
+import com.agriva.finance.model.dto.response.ExpenseStatsResponse;
 import com.agriva.finance.model.dto.response.ExpenseSubmissionAck;
 import com.agriva.finance.service.ExpenseService;
 import com.agriva.finance.utils.FinancePaginationValidator;
 import com.agriva.file.service.FileStorageService;
+import com.agriva.shared.currency.DisplayCurrencyResolver;
 import com.agriva.shared.models.dto.BatchStatusResponse;
 import com.agriva.shared.models.dto.BatchUploadResponse;
 import com.agriva.shared.models.dto.CursorPageResponse;
 import com.agriva.shared.models.dto.PageResponse;
+import com.agriva.shared.models.enums.Currency;
 import com.agriva.shared.security.AuthenticatedUser;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
@@ -41,6 +44,7 @@ public class ExpenseController {
     private final ExpenseService expenseService;
     private final FileStorageService fileStorageService;
     private final FinancePaginationValidator paginationValidator;
+    private final DisplayCurrencyResolver displayCurrencyResolver;
 
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @ResponseStatus(HttpStatus.ACCEPTED)
@@ -76,6 +80,7 @@ public class ExpenseController {
             @AuthenticationPrincipal AuthenticatedUser u,
             @RequestParam(required = false) UUID pondId,
             @RequestParam(required = false) String sourceType,
+            @RequestParam(required = false) String displayCurrency,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size,
             @RequestParam(defaultValue = "expenseDate,desc") String sort) {
@@ -83,27 +88,32 @@ public class ExpenseController {
         Sort.Direction dir = (parts.length > 1 && parts[1].equalsIgnoreCase("asc"))
                 ? Sort.Direction.ASC : Sort.Direction.DESC;
         PageRequest pr = paginationValidator.validate(page, size, Sort.by(dir, parts[0]), SORTABLE, parts[0]);
+        Currency target = displayCurrencyResolver.resolve(u.userId(), displayCurrency);
         return ResponseEntity.ok(PageResponse.of(expenseService.listExpensesFiltered(
-                u.farmId(), pondId, sourceType, pr)));
+                u.farmId(), pondId, sourceType, pr, target)));
     }
 
     @GetMapping("/{id}")
     public ResponseEntity<ExpenseResponse> getOne(
             @AuthenticationPrincipal AuthenticatedUser u,
-            @PathVariable UUID id) {
-        return ResponseEntity.ok(expenseService.getExpense(id, u.farmId()));
+            @PathVariable UUID id,
+            @RequestParam(required = false) String displayCurrency) {
+        Currency target = displayCurrencyResolver.resolve(u.userId(), displayCurrency);
+        return ResponseEntity.ok(expenseService.getExpense(id, u.farmId(), target));
     }
 
     @PutMapping(value = "/{id}", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<ExpenseResponse> update(
             @AuthenticationPrincipal AuthenticatedUser u,
             @PathVariable UUID id,
+            @RequestParam(required = false) String displayCurrency,
             @Valid @RequestPart("request") ExpenseRequest request,
             @RequestPart(value = "file", required = false) MultipartFile file) {
         if (file != null && !file.isEmpty()) {
             request.setReceipt(fileStorageService.storeFile(file));
         }
-        return ResponseEntity.ok(expenseService.updateExpense(id, request, u.farmId()));
+        Currency target = displayCurrencyResolver.resolve(u.userId(), displayCurrency);
+        return ResponseEntity.ok(expenseService.updateExpense(id, request, u.farmId(), target));
     }
 
     @DeleteMapping("/{id}")
@@ -139,19 +149,31 @@ public class ExpenseController {
             @RequestParam(required = false) UUID pondId,
             @RequestParam(required = false) String sourceType,
             @RequestParam(required = false) String cursor,
+            @RequestParam(required = false) String displayCurrency,
             @RequestParam(defaultValue = "10") int size) {
+        Currency target = displayCurrencyResolver.resolve(u.userId(), displayCurrency);
         return ResponseEntity.ok(expenseService.listExpensesByCursorFiltered(
-                u.farmId(), pondId, sourceType, cursor, size));
+                u.farmId(), pondId, sourceType, cursor, size, target));
+    }
+
+    @GetMapping("/stats")
+    public ResponseEntity<ExpenseStatsResponse> getStats(
+            @AuthenticationPrincipal AuthenticatedUser u,
+            @RequestParam(required = false) String displayCurrency) {
+        Currency target = displayCurrencyResolver.resolve(u.userId(), displayCurrency);
+        return ResponseEntity.ok(expenseService.getStats(u.farmId(), target));
     }
 
     @GetMapping("/export")
     public void exportToCsv(
             @AuthenticationPrincipal AuthenticatedUser u,
+            @RequestParam(required = false) String displayCurrency,
             HttpServletResponse response) throws IOException {
+        Currency target = displayCurrencyResolver.resolve(u.userId(), displayCurrency);
         response.setContentType("text/csv");
         response.setHeader("Content-Disposition", "attachment; filename=\"expenses.csv\"");
         try (PrintWriter writer = response.getWriter()) {
-            expenseService.exportToCsv(u.farmId(), writer);
+            expenseService.exportToCsv(u.farmId(), writer, target);
         }
     }
 }

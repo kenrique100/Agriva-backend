@@ -18,8 +18,10 @@ import com.agriva.feeding.service.FormulationService;
 import com.agriva.feeding.utils.FeedJsonSerializer;
 import com.agriva.feeding.utils.IngredientCrudeProteinResolver;
 import com.agriva.feeding.utils.OptimizationInputAssembler;
+import com.agriva.shared.currency.CurrencyConversionService;
 import com.agriva.shared.exception.BusinessException;
 import com.agriva.shared.exception.ResourceNotFoundException;
+import com.agriva.shared.models.enums.Currency;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -53,6 +55,13 @@ public class FormulationServiceImpl implements FormulationService {
     private final FeedJsonSerializer jsonSerializer;
     private final IngredientCrudeProteinResolver cpResolver;
     private final OptimizationInputAssembler optimizationInputAssembler;
+    private final CurrencyConversionService currencyConversionService;
+
+    private Currency resolveDisplayCurrency(UUID userId, Currency displayCurrency) {
+        if (displayCurrency != null) return displayCurrency;
+        if (userId != null) return currencyConversionService.getPreferredCurrency(userId);
+        return Currency.XAF;
+    }
 
     @Override
     @Transactional
@@ -67,14 +76,16 @@ public class FormulationServiceImpl implements FormulationService {
             formulationRepository.save(formulation);
         }
 
-        return mapper.toResponse(computed.formulation(), computed.lines());
+        Currency target = resolveDisplayCurrency(userId, null);
+        return mapper.toResponse(computed.formulation(), computed.lines(), target);
     }
 
     @Override
     @Transactional(readOnly = true)
-    public Page<FormulationResponse> listFormulations(UUID farmId, Pageable pageable) {
+    public Page<FormulationResponse> listFormulations(UUID farmId, Pageable pageable, Currency displayCurrency) {
         Page<Formulation> page = formulationRepository.findByFarmIdLive(farmId, pageable);
-        if (page.isEmpty()) return page.map(f -> mapper.toResponse(f, List.of()));
+        Currency target = displayCurrency != null ? displayCurrency : Currency.XAF;
+        if (page.isEmpty()) return page.map(f -> mapper.toResponse(f, List.of(), target));
 
         List<UUID> ids = page.getContent().stream().map(Formulation::getId).toList();
         Map<UUID, List<FormulationLine>> linesByFormulation =
@@ -83,17 +94,18 @@ public class FormulationServiceImpl implements FormulationService {
                         .collect(Collectors.groupingBy(FormulationLine::getFormulationId));
 
         return page.map(f -> mapper.toResponse(
-                f, linesByFormulation.getOrDefault(f.getId(), List.of())));
+                f, linesByFormulation.getOrDefault(f.getId(), List.of()), target));
     }
 
     @Override
     @Transactional(readOnly = true)
-    public FormulationResponse getFormulation(UUID id, UUID farmId) {
+    public FormulationResponse getFormulation(UUID id, UUID farmId, Currency displayCurrency) {
         Formulation f = formulationRepository.findByIdAndFarmIdLive(id, farmId)
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Formulation not found with ID: " + id));
+        Currency target = displayCurrency != null ? displayCurrency : Currency.XAF;
         return mapper.toResponse(f,
-                lineRepository.findByFormulationIdOrderByPercentageDesc(id));
+                lineRepository.findByFormulationIdOrderByPercentageDesc(id), target);
     }
 
     @Override

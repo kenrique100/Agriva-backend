@@ -54,6 +54,16 @@ public class DashboardResponse {
         private BigDecimal netPosition;
         private Boolean mixedCurrency;
         private String mixedCurrencyReason;
+        private String displayCurrency;
+        private BigDecimal convertedTotalIncome;
+        private BigDecimal convertedTotalExpense;
+        private BigDecimal convertedTotalInvestment;
+        private BigDecimal convertedNetGain;
+        private BigDecimal convertedNetLoss;
+        private BigDecimal convertedNetPosition;
+        private BigDecimal exchangeRate;
+        private LocalDate exchangeRateDate;
+        private Boolean conversionAvailable;
     }
 
     @Data
@@ -67,6 +77,8 @@ public class DashboardResponse {
         private String username;
         private String role;
         private Totals activitySummary;
+        private String displayCurrency;
+        private Boolean conversionAvailable;
     }
 
     @Data
@@ -90,6 +102,13 @@ public class DashboardResponse {
         private Integer incomeCount;
         private Integer expenseCount;
         private Integer investmentCount;
+        private String displayCurrency;
+        private BigDecimal convertedIncome;
+        private BigDecimal convertedExpense;
+        private BigDecimal convertedInvestment;
+        private BigDecimal convertedNetPosition;
+        private LocalDate exchangeRateDate;
+        private Boolean conversionAvailable;
 
         @Builder.Default
         @JsonInclude(JsonInclude.Include.ALWAYS)
@@ -118,6 +137,11 @@ public class DashboardResponse {
         private LocalDate incomeDate;
         private UUID createdByUserId;
         private String createdByUsername;
+        private String displayCurrency;
+        private BigDecimal convertedAmount;
+        private BigDecimal exchangeRate;
+        private LocalDate exchangeRateDate;
+        private Boolean conversionAvailable;
     }
 
     @Data
@@ -134,6 +158,11 @@ public class DashboardResponse {
         private LocalDate expenseDate;
         private UUID createdByUserId;
         private String createdByUsername;
+        private String displayCurrency;
+        private BigDecimal convertedAmount;
+        private BigDecimal exchangeRate;
+        private LocalDate exchangeRateDate;
+        private Boolean conversionAvailable;
     }
 
     @Data
@@ -151,5 +180,10 @@ public class DashboardResponse {
         private LocalDate investmentDate;
         private UUID createdByUserId;
         private String createdByUsername;
+        private String displayCurrency;
+        private BigDecimal convertedAmount;
+        private BigDecimal exchangeRate;
+        private LocalDate exchangeRateDate;
+        private Boolean conversionAvailable;
     }
 }

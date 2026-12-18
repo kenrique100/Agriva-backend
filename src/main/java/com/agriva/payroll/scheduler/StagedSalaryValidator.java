@@ -10,6 +10,7 @@ import com.agriva.personnel.repository.PersonnelRepository;
 import com.agriva.shared.exception.InvestmentLimitExceededException;
 import com.agriva.shared.exception.NoActiveInvestmentException;
 import com.agriva.shared.lock.DistributedLockService;
+import com.agriva.shared.models.enums.Currency;
 import com.agriva.shared.utils.ValidationRules;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.PostConstruct;
@@ -33,6 +34,7 @@ import java.util.UUID;
 public class StagedSalaryValidator {
 
     private static final int ERROR_FIELD_LIMIT = 1990;
+    private static final Currency SYSTEM_DISPLAY_CURRENCY = Currency.XAF;
 
     private final StagedSalaryRepository stagedRepo;
     private final PersonnelRepository personnelRepo;
@@ -124,7 +126,8 @@ public class StagedSalaryValidator {
         }
 
         SalaryPaymentResponse resp = salaryService.create(
-                req, staged.getFarmId(), staged.getSubmittedByUserId());
+                req, staged.getFarmId(), staged.getSubmittedByUserId(),
+                SYSTEM_DISPLAY_CURRENCY);
 
         staged.setStatus(StagedSalaryStatus.MOVED);
         staged.setMovedSalaryId(resp.getId());

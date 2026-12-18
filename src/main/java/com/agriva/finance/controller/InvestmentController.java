@@ -4,7 +4,9 @@ import com.agriva.finance.model.dto.request.InvestmentRequest;
 import com.agriva.finance.model.dto.response.InvestmentResponse;
 import com.agriva.finance.service.InvestmentService;
 import com.agriva.finance.utils.FinancePaginationValidator;
+import com.agriva.shared.currency.DisplayCurrencyResolver;
 import com.agriva.shared.models.dto.PageResponse;
+import com.agriva.shared.models.enums.Currency;
 import com.agriva.shared.security.AuthenticatedUser;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -28,6 +30,7 @@ public class InvestmentController {
 
     private final InvestmentService investmentService;
     private final FinancePaginationValidator paginationValidator;
+    private final DisplayCurrencyResolver displayCurrencyResolver;
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
@@ -43,6 +46,7 @@ public class InvestmentController {
     @PreAuthorize("hasAnyRole('MASTER','ADMIN')")
     public ResponseEntity<PageResponse<InvestmentResponse>> list(
             @AuthenticationPrincipal AuthenticatedUser u,
+            @RequestParam(required = false) String displayCurrency,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size,
             @RequestParam(defaultValue = "investmentDate,desc") String sort) {
@@ -50,13 +54,17 @@ public class InvestmentController {
         Sort.Direction dir = (parts.length > 1 && parts[1].equalsIgnoreCase("asc"))
                 ? Sort.Direction.ASC : Sort.Direction.DESC;
         PageRequest pr = paginationValidator.validate(page, size, Sort.by(dir, parts[0]), SORTABLE, parts[0]);
-        return ResponseEntity.ok(PageResponse.of(investmentService.listInvestments(u.farmId(), pr)));
+        Currency target = displayCurrencyResolver.resolve(u.userId(), displayCurrency);
+        return ResponseEntity.ok(PageResponse.of(investmentService.listInvestments(u.farmId(), pr, target)));
     }
 
     @GetMapping("/active")
     @PreAuthorize("hasAnyRole('MASTER','ADMIN')")
-    public ResponseEntity<InvestmentResponse> getActive(@AuthenticationPrincipal AuthenticatedUser u) {
-        InvestmentResponse active = investmentService.getActive(u.farmId());
+    public ResponseEntity<InvestmentResponse> getActive(
+            @AuthenticationPrincipal AuthenticatedUser u,
+            @RequestParam(required = false) String displayCurrency) {
+        Currency target = displayCurrencyResolver.resolve(u.userId(), displayCurrency);
+        InvestmentResponse active = investmentService.getActive(u.farmId(), target);
         return active == null ? ResponseEntity.noContent().build() : ResponseEntity.ok(active);
     }
 
@@ -64,8 +72,10 @@ public class InvestmentController {
     @PreAuthorize("hasAnyRole('MASTER','ADMIN')")
     public ResponseEntity<InvestmentResponse> getOne(
             @AuthenticationPrincipal AuthenticatedUser u,
-            @PathVariable UUID id) {
-        return ResponseEntity.ok(investmentService.getInvestment(id, u.farmId()));
+            @PathVariable UUID id,
+            @RequestParam(required = false) String displayCurrency) {
+        Currency target = displayCurrencyResolver.resolve(u.userId(), displayCurrency);
+        return ResponseEntity.ok(investmentService.getInvestment(id, u.farmId(), target));
     }
 
     @PutMapping("/{id}")
@@ -73,8 +83,10 @@ public class InvestmentController {
     public ResponseEntity<InvestmentResponse> update(
             @AuthenticationPrincipal AuthenticatedUser u,
             @PathVariable UUID id,
+            @RequestParam(required = false) String displayCurrency,
             @Valid @RequestBody InvestmentRequest request) {
-        return ResponseEntity.ok(investmentService.updateInvestment(id, request, u.farmId()));
+        Currency target = displayCurrencyResolver.resolve(u.userId(), displayCurrency);
+        return ResponseEntity.ok(investmentService.updateInvestment(id, request, u.farmId(), target));
     }
 
     @DeleteMapping("/{id}")

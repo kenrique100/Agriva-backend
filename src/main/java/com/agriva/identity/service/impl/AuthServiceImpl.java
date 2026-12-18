@@ -71,10 +71,12 @@ public class AuthServiceImpl implements AuthService {
     @Value("${agriva.security.password-reset.ttl-seconds:900}")
     private long resetTokenTtlSeconds;
 
-    private static String normalizeCurrencyForResponse(String stored) {
-        if (stored == null) return null;
-        String normalized = Currency.normalize(stored);
-        return normalized != null ? normalized : stored;
+    private static String normalizeCurrency(String value) {
+        if (value == null) {
+            return null;
+        }
+        String normalized = Currency.normalize(value);
+        return normalized != null ? normalized : value;
     }
 
     @Override
@@ -114,10 +116,16 @@ public class AuthServiceImpl implements AuthService {
         log.info("Successful login for {} role={}", user.getEmail(), user.getRole());
 
         return new AuthResponse(
-                user.getId(), accessToken, refreshToken, jwtUtil.getAccessTtlSeconds(),
-                user.getEmail(), user.getUsername(), user.getRole(),
-                user.getFarmId(), farmName,
-                normalizeCurrencyForResponse(user.getPreferredCurrency()));
+                user.getId(),
+                accessToken,
+                refreshToken,
+                jwtUtil.getAccessTtlSeconds(),
+                user.getEmail(),
+                user.getUsername(),
+                user.getRole(),
+                user.getFarmId(),
+                farmName,
+                normalizeCurrency(user.getPreferredCurrency()));
     }
 
     @Override
@@ -134,10 +142,16 @@ public class AuthServiceImpl implements AuthService {
         String newRefresh = refreshTokenService.issue(user.getId());
 
         return new AuthResponse(
-                user.getId(), newAccess, newRefresh, jwtUtil.getAccessTtlSeconds(),
-                user.getEmail(), user.getUsername(), user.getRole(),
-                user.getFarmId(), farmName,
-                normalizeCurrencyForResponse(user.getPreferredCurrency()));
+                user.getId(),
+                newAccess,
+                newRefresh,
+                jwtUtil.getAccessTtlSeconds(),
+                user.getEmail(),
+                user.getUsername(),
+                user.getRole(),
+                user.getFarmId(),
+                farmName,
+                normalizeCurrency(user.getPreferredCurrency()));
     }
 
     @Override
@@ -147,19 +161,15 @@ public class AuthServiceImpl implements AuthService {
         if (auth == null || !(auth.getPrincipal() instanceof AuthenticatedUser u)) {
             throw new InvalidCredentialsException("Not authenticated");
         }
-
-        // DB is the source of truth for mutable preferences like preferredCurrency.
         User user = authRepository.findByIdLive(u.userId())
-                .orElseThrow(() -> new InvalidCredentialsException(
-                        "Authenticated user no longer exists"));
-
+                .orElseThrow(() -> new InvalidCredentialsException("Authenticated user no longer exists"));
         return new AuthenticatedUserInfo(
                 user.getId(),
                 user.getFarmId(),
                 user.getEmail(),
                 user.getUsername(),
                 user.getRole(),
-                normalizeCurrencyForResponse(user.getPreferredCurrency()));
+                normalizeCurrency(user.getPreferredCurrency()));
     }
 
     @Override
@@ -190,10 +200,9 @@ public class AuthServiceImpl implements AuthService {
         userValidator.validateUsernameNotExists(username);
         userValidator.validateMinimumAge(request.getDateOfBirth(), 18, "Master user");
 
-        // Omitted currency defaults to XAF; supplied invalid currency is rejected.
         String preferredCurrency = request.getCurrency() == null
                 ? "XAF"
-                : userValidator.validateAndNormalizePreferredCurrency(request.getCurrency());
+                : normalizeCurrency(request.getCurrency());
 
         try {
             UUID farmId = farmPort.createFarmForMaster(request.getFarmName());
@@ -218,14 +227,22 @@ public class AuthServiceImpl implements AuthService {
             farmPort.assignMaster(farmId, master.getId());
 
             personnelPort.createPersonnelForRegisteredUser(
-                    master.getId(), farmId,
+                    master.getId(),
+                    farmId,
                     UserHelper.resolveDisplayName(master, request.getName()),
-                    master.getEmail(), master.getPhoneNumber(),
-                    master.getDateOfBirth(), master.getGender(),
-                    request.getNationalId(), Department.ADMINISTRATION, true);
+                    master.getEmail(),
+                    master.getPhoneNumber(),
+                    master.getDateOfBirth(),
+                    master.getGender(),
+                    request.getNationalId(),
+                    Department.ADMINISTRATION,
+                    true);
 
             eventPublisher.publishEvent(new UserRegisteredEvent(
-                    master.getId(), farmId, master.getEmail(), master.getRole()));
+                    master.getId(),
+                    farmId,
+                    master.getEmail(),
+                    master.getRole()));
 
             log.info("Master registered: {} for farm {}", master.getEmail(), request.getFarmName());
 
@@ -235,9 +252,12 @@ public class AuthServiceImpl implements AuthService {
                     jwtUtil.generateToken(UserHelper.toRef(master), jti),
                     refreshTokenService.issue(master.getId()),
                     jwtUtil.getAccessTtlSeconds(),
-                    master.getEmail(), master.getUsername(), master.getRole(),
-                    master.getFarmId(), request.getFarmName(),
-                    normalizeCurrencyForResponse(master.getPreferredCurrency()));
+                    master.getEmail(),
+                    master.getUsername(),
+                    master.getRole(),
+                    master.getFarmId(),
+                    request.getFarmName(),
+                    normalizeCurrency(master.getPreferredCurrency()));
         } catch (DataIntegrityViolationException e) {
             throw new BusinessException("Email, username or farm name is already taken");
         }
@@ -245,9 +265,10 @@ public class AuthServiceImpl implements AuthService {
 
     @Override
     @Transactional
-    public SubUserRegisteredResponse registerSubUser(SubUserRegisterRequest request,
-                                                     UUID farmId,
-                                                     String callerRole) {
+    public SubUserRegisteredResponse registerSubUser(
+            SubUserRegisterRequest request,
+            UUID farmId,
+            String callerRole) {
         if (farmId == null) {
             throw new BusinessException("Caller has no farm context");
         }
@@ -277,16 +298,24 @@ public class AuthServiceImpl implements AuthService {
                     .build());
 
             personnelPort.createPersonnelForRegisteredUser(
-                    subUser.getId(), farmId,
+                    subUser.getId(),
+                    farmId,
                     UserHelper.resolveDisplayName(subUser, request.getName()),
-                    subUser.getEmail(), subUser.getPhoneNumber(),
-                    subUser.getDateOfBirth(), subUser.getGender(),
+                    subUser.getEmail(),
+                    subUser.getPhoneNumber(),
+                    subUser.getDateOfBirth(),
+                    subUser.getGender(),
                     request.getNationalId(),
-                    request.getDepartment() != null ? request.getDepartment() : Department.ADMINISTRATION,
+                    request.getDepartment() != null
+                            ? request.getDepartment()
+                            : Department.ADMINISTRATION,
                     false);
 
             eventPublisher.publishEvent(new UserRegisteredEvent(
-                    subUser.getId(), farmId, subUser.getEmail(), subUser.getRole()));
+                    subUser.getId(),
+                    farmId,
+                    subUser.getEmail(),
+                    subUser.getRole()));
 
             log.info("Sub-user registered: {} for farm {}", subUser.getEmail(), farmId);
             return new SubUserRegisteredResponse(subUser.getId(), subUser.getEmail(), farmId);
@@ -351,7 +380,10 @@ public class AuthServiceImpl implements AuthService {
 
     @Override
     @Transactional
-    public UserResponse updateSubUserByMaster(UUID masterFarmId, UUID subUserId, UpdateUserRequest request) {
+    public UserResponse updateSubUserByMaster(
+            UUID masterFarmId,
+            UUID subUserId,
+            UpdateUserRequest request) {
         User subUser = userValidator.loadUser(subUserId);
         if (!identityAuthorization.canManageFarmUsers(masterFarmId, subUser)) {
             throw new AccessDeniedException("You can only update users from your own farm");
@@ -381,7 +413,9 @@ public class AuthServiceImpl implements AuthService {
         User user = userValidator.loadUser(userId);
         if (RoleConstants.ADMIN.equals(user.getRole())) {
             long adminCount = authRepository.countByRoleLive(RoleConstants.ADMIN);
-            if (adminCount <= 1) throw new BusinessException("Cannot delete the only ADMIN user");
+            if (adminCount <= 1) {
+                throw new BusinessException("Cannot delete the only ADMIN user");
+            }
             farmDeletionService.deleteUser(user);
         } else if (RoleConstants.MASTER.equals(user.getRole()) && user.getFarmId() != null) {
             farmDeletionService.deleteFarm(user.getFarmId());
@@ -423,7 +457,8 @@ public class AuthServiceImpl implements AuthService {
     public void deleteOwnAccount(UUID userId, String confirmationPhrase) {
         if (!IdentityConstants.DELETION_CONFIRMATION.equals(confirmationPhrase)) {
             throw new BusinessException(
-                    "Confirmation phrase is required: ?confirmation=" + IdentityConstants.DELETION_CONFIRMATION);
+                    "Confirmation phrase is required: ?confirmation="
+                            + IdentityConstants.DELETION_CONFIRMATION);
         }
         User user = userValidator.loadUser(userId);
 
@@ -431,7 +466,9 @@ public class AuthServiceImpl implements AuthService {
             farmDeletionService.deleteFarm(user.getFarmId());
         } else if (RoleConstants.ADMIN.equals(user.getRole())) {
             long adminCount = authRepository.countByRoleLive(RoleConstants.ADMIN);
-            if (adminCount <= 1) throw new BusinessException("Cannot delete the only ADMIN user");
+            if (adminCount <= 1) {
+                throw new BusinessException("Cannot delete the only ADMIN user");
+            }
             farmDeletionService.deleteUser(user);
         } else {
             farmDeletionService.deleteUser(user);

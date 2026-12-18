@@ -20,7 +20,9 @@ public class UserValidator {
     private final AuthRepository authRepository;
 
     public User loadUser(UUID userId) {
-        if (userId == null) throw new BusinessException("User ID cannot be null");
+        if (userId == null) {
+            throw new BusinessException("User ID cannot be null");
+        }
         return authRepository.findByIdLive(userId)
                 .orElseThrow(() -> new BusinessException("User not found with ID: " + userId));
     }
@@ -32,7 +34,9 @@ public class UserValidator {
     }
 
     public void validateUsernameNotExists(String username) {
-        if (username == null || username.isBlank()) return;
+        if (username == null || username.isBlank()) {
+            return;
+        }
         if (authRepository.findByUsernameLive(username).isPresent()) {
             throw new BusinessException("Username already taken");
         }
@@ -47,7 +51,9 @@ public class UserValidator {
     }
 
     public void validateUsernameUniqueness(String username, UUID currentUserId) {
-        if (username == null || username.isBlank()) return;
+        if (username == null || username.isBlank()) {
+            return;
+        }
         authRepository.findByUsernameLive(username).ifPresent(existing -> {
             if (!existing.getId().equals(currentUserId)) {
                 throw new BusinessException("Username already taken");
@@ -81,17 +87,31 @@ public class UserValidator {
             validateUsernameUniqueness(request.getUsername(), currentUserId);
             user.setUsername(request.getUsername());
         }
-        if (request.getGender() != null) user.setGender(request.getGender());
+        if (request.getGender() != null) {
+            user.setGender(request.getGender());
+        }
         if (request.getDateOfBirth() != null) {
             validateMinimumAge(request.getDateOfBirth(), 18, "User");
             user.setDateOfBirth(request.getDateOfBirth());
         }
-        if (request.getPhoneNumber() != null) user.setPhoneNumber(request.getPhoneNumber());
-        if (request.getAddress() != null) user.setAddress(request.getAddress());
-        if (request.getCity() != null) user.setCity(request.getCity());
-        if (request.getState() != null) user.setState(request.getState());
-        if (request.getCountry() != null) user.setCountry(request.getCountry());
-        if (request.getPostalCode() != null) user.setPostalCode(request.getPostalCode());
+        if (request.getPhoneNumber() != null) {
+            user.setPhoneNumber(request.getPhoneNumber());
+        }
+        if (request.getAddress() != null) {
+            user.setAddress(request.getAddress());
+        }
+        if (request.getCity() != null) {
+            user.setCity(request.getCity());
+        }
+        if (request.getState() != null) {
+            user.setState(request.getState());
+        }
+        if (request.getCountry() != null) {
+            user.setCountry(request.getCountry());
+        }
+        if (request.getPostalCode() != null) {
+            user.setPostalCode(request.getPostalCode());
+        }
         if (request.getPreferredCurrency() != null) {
             user.setPreferredCurrency(
                     validateAndNormalizePreferredCurrency(request.getPreferredCurrency()));
@@ -99,7 +119,9 @@ public class UserValidator {
     }
 
     public void applyRoleChange(User user, String newRole, String requesterRole) {
-        if (newRole == null || newRole.equals(user.getRole())) return;
+        if (newRole == null || newRole.equals(user.getRole())) {
+            return;
+        }
         if (!RoleConstants.ADMIN.equals(requesterRole)) {
             throw new BusinessException("Only ADMIN can change user role");
         }

@@ -12,9 +12,11 @@ import com.agriva.feeding.service.IngredientApplicabilityService;
 import com.agriva.feeding.service.IngredientNutrientService;
 import com.agriva.feeding.service.IngredientService;
 import com.agriva.feeding.utils.IngredientCrudeProteinResolver;
+import com.agriva.shared.currency.DisplayCurrencyResolver;
 import com.agriva.shared.models.dto.BatchStatusResponse;
 import com.agriva.shared.models.dto.BatchUploadResponse;
 import com.agriva.shared.models.dto.PageResponse;
+import com.agriva.shared.models.enums.Currency;
 import com.agriva.shared.security.AuthenticatedUser;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -45,6 +47,7 @@ public class IngredientController {
     private final IngredientCrudeProteinResolver cpResolver;
     private final IngredientNutrientService ingredientNutrientService;
     private final IngredientApplicabilityService ingredientApplicabilityService;
+    private final DisplayCurrencyResolver displayCurrencyResolver;
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
@@ -60,20 +63,25 @@ public class IngredientController {
     @PreAuthorize("hasAnyRole('MASTER','ADMIN')")
     public ResponseEntity<PageResponse<IngredientResponse>> list(
             @AuthenticationPrincipal AuthenticatedUser u,
+            @RequestParam(required = false) String displayCurrency,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size) {
+        Currency target = displayCurrencyResolver.resolve(u.userId(), displayCurrency);
         return ResponseEntity.ok(PageResponse.of(ingredientService.listIngredients(
                 u.farmId(),
                 PageRequest.of(page, Math.min(size, 100),
-                        Sort.by(Sort.Direction.ASC, "name")))));
+                        Sort.by(Sort.Direction.ASC, "name")),
+                target)));
     }
 
     @GetMapping("/{id}")
     @PreAuthorize("hasAnyRole('MASTER','ADMIN')")
     public ResponseEntity<IngredientResponse> getOne(
             @AuthenticationPrincipal AuthenticatedUser u,
-            @PathVariable UUID id) {
-        return ResponseEntity.ok(ingredientService.getIngredient(id, u.farmId()));
+            @PathVariable UUID id,
+            @RequestParam(required = false) String displayCurrency) {
+        Currency target = displayCurrencyResolver.resolve(u.userId(), displayCurrency);
+        return ResponseEntity.ok(ingredientService.getIngredient(id, u.farmId(), target));
     }
 
     @PutMapping("/{id}")
@@ -81,9 +89,11 @@ public class IngredientController {
     public ResponseEntity<IngredientResponse> update(
             @AuthenticationPrincipal AuthenticatedUser u,
             @PathVariable UUID id,
+            @RequestParam(required = false) String displayCurrency,
             @Valid @RequestBody IngredientRequest request) {
+        Currency target = displayCurrencyResolver.resolve(u.userId(), displayCurrency);
         return ResponseEntity.ok(
-                ingredientService.updateIngredient(id, request, u.farmId(), u.userId()));
+                ingredientService.updateIngredient(id, request, u.farmId(), u.userId(), target));
     }
 
     @DeleteMapping("/{id}")
@@ -101,9 +111,11 @@ public class IngredientController {
     public ResponseEntity<IngredientResponse> replenish(
             @AuthenticationPrincipal AuthenticatedUser u,
             @PathVariable UUID id,
+            @RequestParam(required = false) String displayCurrency,
             @Valid @RequestBody IngredientStockReplenishRequest request) {
+        Currency target = displayCurrencyResolver.resolve(u.userId(), displayCurrency);
         return ResponseEntity.ok(
-                ingredientService.replenishStock(id, request, u.farmId(), u.userId()));
+                ingredientService.replenishStock(id, request, u.farmId(), u.userId(), target));
     }
 
     @PutMapping("/{id}/stock")
@@ -111,9 +123,11 @@ public class IngredientController {
     public ResponseEntity<IngredientResponse> adjustStock(
             @AuthenticationPrincipal AuthenticatedUser u,
             @PathVariable UUID id,
+            @RequestParam(required = false) String displayCurrency,
             @Valid @RequestBody AdjustIngredientStockRequest request) {
+        Currency target = displayCurrencyResolver.resolve(u.userId(), displayCurrency);
         return ResponseEntity.ok(
-                ingredientService.adjustStock(id, request, u.farmId(), u.userId()));
+                ingredientService.adjustStock(id, request, u.farmId(), u.userId(), target));
     }
 
     @PostMapping("/{id}/stock/writeoff")
@@ -121,9 +135,11 @@ public class IngredientController {
     public ResponseEntity<IngredientResponse> writeOffStock(
             @AuthenticationPrincipal AuthenticatedUser u,
             @PathVariable UUID id,
+            @RequestParam(required = false) String displayCurrency,
             @Valid @RequestBody WriteOffIngredientStockRequest request) {
+        Currency target = displayCurrencyResolver.resolve(u.userId(), displayCurrency);
         return ResponseEntity.ok(
-                ingredientService.writeOffStock(id, request, u.farmId(), u.userId()));
+                ingredientService.writeOffStock(id, request, u.farmId(), u.userId(), target));
     }
 
     @GetMapping("/{id}/stock/adjustments")
@@ -159,8 +175,10 @@ public class IngredientController {
     @GetMapping("/stats")
     @PreAuthorize("hasAnyRole('MASTER','ADMIN')")
     public ResponseEntity<IngredientStatsResponse> stats(
-            @AuthenticationPrincipal AuthenticatedUser u) {
-        return ResponseEntity.ok(ingredientService.getStats(u.farmId()));
+            @AuthenticationPrincipal AuthenticatedUser u,
+            @RequestParam(required = false) String displayCurrency) {
+        Currency target = displayCurrencyResolver.resolve(u.userId(), displayCurrency);
+        return ResponseEntity.ok(ingredientService.getStats(u.farmId(), target));
     }
 
     @GetMapping("/cp-map")

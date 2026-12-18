@@ -8,6 +8,7 @@ import com.agriva.finance.model.dto.response.ExpenseSubmissionAck;
 import com.agriva.shared.models.dto.BatchStatusResponse;
 import com.agriva.shared.models.dto.BatchUploadResponse;
 import com.agriva.shared.models.dto.CursorPageResponse;
+import com.agriva.shared.models.enums.Currency;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.web.multipart.MultipartFile;
@@ -24,11 +25,17 @@ public interface ExpenseService {
 
     BatchStatusResponse bulkStatus(UUID batchId, UUID farmId);
 
-    Page<ExpenseResponse> listExpenses(UUID farmId, Pageable pageable);
+    ExpenseResponse createDirect(ExpenseRequest request, UUID farmId, UUID userId);
 
-    ExpenseResponse getExpense(UUID id, UUID farmId);
+    ExpenseResponse createLinked(ExpenseRequest request, UUID farmId, UUID userId);
 
-    ExpenseResponse updateExpense(UUID id, ExpenseRequest request, UUID farmId);
+    Page<ExpenseResponse> listExpenses(UUID farmId, Pageable pageable, Currency displayCurrency);
+
+    Page<ExpenseResponse> listExpensesFiltered(UUID farmId, UUID pondId, String sourceType, Pageable pageable, Currency displayCurrency);
+
+    ExpenseResponse getExpense(UUID id, UUID farmId, Currency displayCurrency);
+
+    ExpenseResponse updateExpense(UUID id, ExpenseRequest request, UUID farmId, Currency displayCurrency);
 
     void deleteExpense(UUID id, UUID farmId);
 
@@ -36,15 +43,37 @@ public interface ExpenseService {
 
     Map<String, Long> stagingStats(UUID farmId);
 
-    ExpenseResponse createDirect(ExpenseRequest request, UUID farmId, UUID userId);
+    CursorPageResponse<ExpenseResponse> listExpensesByCursorFiltered(UUID farmId, UUID pondId, String sourceType, String cursor, int size, Currency displayCurrency);
 
-    void exportToCsv(UUID farmId, PrintWriter writer);
+    ExpenseStatsResponse getStats(UUID farmId, Currency displayCurrency);
 
-    ExpenseStatsResponse getStats(UUID farmId);
+    void exportToCsv(UUID farmId, PrintWriter writer, Currency displayCurrency);
 
-    ExpenseResponse createLinked(ExpenseRequest request, UUID farmId, UUID userId);
+    default Page<ExpenseResponse> listExpenses(UUID farmId, Pageable pageable) {
+        return listExpenses(farmId, pageable, null);
+    }
 
-    Page<ExpenseResponse> listExpensesFiltered(UUID farmId, UUID pondId, String sourceType, Pageable pageable);
+    default Page<ExpenseResponse> listExpensesFiltered(UUID farmId, UUID pondId, String sourceType, Pageable pageable) {
+        return listExpensesFiltered(farmId, pondId, sourceType, pageable, null);
+    }
 
-    CursorPageResponse<ExpenseResponse> listExpensesByCursorFiltered(UUID farmId, UUID pondId, String sourceType, String cursor, int size);
+    default ExpenseResponse getExpense(UUID id, UUID farmId) {
+        return getExpense(id, farmId, null);
+    }
+
+    default ExpenseResponse updateExpense(UUID id, ExpenseRequest request, UUID farmId) {
+        return updateExpense(id, request, farmId, null);
+    }
+
+    default CursorPageResponse<ExpenseResponse> listExpensesByCursorFiltered(UUID farmId, UUID pondId, String sourceType, String cursor, int size) {
+        return listExpensesByCursorFiltered(farmId, pondId, sourceType, cursor, size, null);
+    }
+
+    default ExpenseStatsResponse getStats(UUID farmId) {
+        return getStats(farmId, null);
+    }
+
+    default void exportToCsv(UUID farmId, PrintWriter writer) {
+        exportToCsv(farmId, writer, null);
+    }
 }

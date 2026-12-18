@@ -39,6 +39,24 @@ public class GlobalExceptionHandler {
         return build(HttpStatus.BAD_REQUEST, ex.getMessage(), r);
     }
 
+    @ExceptionHandler(CurrencyNotSupportedException.class)
+    public ResponseEntity<ErrorResponse> handleCurrencyNotSupported(
+            CurrencyNotSupportedException ex, WebRequest r) {
+        log.warn("Unsupported currency: {}", ex.getMessage());
+        return build(HttpStatus.BAD_REQUEST, ex.getMessage(), r);
+    }
+
+    @ExceptionHandler(ExchangeRateUnavailableException.class)
+    public ResponseEntity<ErrorResponse> handleExchangeRateUnavailable(
+            ExchangeRateUnavailableException ex, WebRequest r) {
+        log.warn("Exchange rate unavailable: {}", ex.getMessage());
+        HttpHeaders h = new HttpHeaders();
+        h.set("Retry-After", "30");
+        return buildWithHeaders(HttpStatus.SERVICE_UNAVAILABLE,
+                "Exchange rate service is temporarily unavailable. Please retry shortly.",
+                r, h);
+    }
+
     @ExceptionHandler(IdempotencyKeyCollisionException.class)
     public ResponseEntity<ErrorResponse> handleIdempotencyCollision(
             IdempotencyKeyCollisionException ex, WebRequest r) {

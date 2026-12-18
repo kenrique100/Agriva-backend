@@ -8,6 +8,7 @@ import com.agriva.finance.model.entity.Investment;
 import com.agriva.finance.repository.InvestmentRepository;
 import com.agriva.finance.service.InvestmentService;
 import com.agriva.identity.port.FinanceUserLookupPort;
+import com.agriva.shared.currency.CurrencyConversionService;
 import com.agriva.shared.exception.InvestmentNotFoundException;
 import com.agriva.shared.models.enums.Currency;
 import com.agriva.shared.models.ref.UserRef;
@@ -38,6 +39,7 @@ public class InvestmentServiceImpl implements InvestmentService {
     private final FinanceUserLookupPort userLookupPort;
     private final InvestmentMapper mapper;
     private final ApplicationEventPublisher eventPublisher;
+    private final CurrencyConversionService conversionService;
 
     @Override
     @Transactional
@@ -62,12 +64,13 @@ public class InvestmentServiceImpl implements InvestmentService {
 
         log.info("Investment {} created for farm {} (active={})",
                 saved.getId(), farmId, saved.isActive());
-        return toResponseWithSpend(saved);
+        Currency target = conversionService.getPreferredCurrency(userId);
+        return toResponseWithSpend(saved, target);
     }
 
     @Override
     @Transactional(readOnly = true)
-    public Page<InvestmentResponse> listInvestments(UUID farmId, Pageable pageable) {
+    public Page<InvestmentResponse> listInvestments(UUID farmId, Pageable pageable, Currency displayCurrency) {
         Page<Investment> page = investmentRepo.findByFarmIdLive(farmId, pageable);
         Map<UUID, UserRef> users = userLookupPort.findUsers(
                 page.getContent().stream()
@@ -83,29 +86,32 @@ public class InvestmentServiceImpl implements InvestmentService {
             }
         }
 
+        Currency target = displayCurrency != null ? displayCurrency : Currency.XAF;
         return page.map(inv -> mapper.toResponse(
-                inv, users, spentById.getOrDefault(inv.getId(), BigDecimal.ZERO)));
+                inv, users, spentById.getOrDefault(inv.getId(), BigDecimal.ZERO), target));
     }
 
     @Override
     @Transactional(readOnly = true)
-    public InvestmentResponse getInvestment(UUID id, UUID farmId) {
+    public InvestmentResponse getInvestment(UUID id, UUID farmId, Currency displayCurrency) {
         Investment inv = investmentRepo.findByIdAndFarmIdLive(id, farmId)
                 .orElseThrow(() -> new InvestmentNotFoundException("Investment not found with ID: " + id));
-        return toResponseWithSpend(inv);
+        Currency target = displayCurrency != null ? displayCurrency : Currency.XAF;
+        return toResponseWithSpend(inv, target);
     }
 
     @Override
     @Transactional(readOnly = true)
-    public InvestmentResponse getActive(UUID farmId) {
+    public InvestmentResponse getActive(UUID farmId, Currency displayCurrency) {
+        Currency target = displayCurrency != null ? displayCurrency : Currency.XAF;
         return investmentRepo.findFirstByFarmIdAndActiveTrue(farmId)
-                .map(this::toResponseWithSpend)
+                .map(inv -> toResponseWithSpend(inv, target))
                 .orElse(null);
     }
 
     @Override
     @Transactional
-    public InvestmentResponse updateInvestment(UUID id, InvestmentRequest request, UUID farmId) {
+    public InvestmentResponse updateInvestment(UUID id, InvestmentRequest request, UUID farmId, Currency displayCurrency) {
         Investment investment = investmentRepo.findByIdAndFarmIdLive(id, farmId)
                 .orElseThrow(() -> new InvestmentNotFoundException("Investment not found with ID: " + id));
 
@@ -134,7 +140,8 @@ public class InvestmentServiceImpl implements InvestmentService {
         }
 
         log.info("Investment {} updated for farm {}", id, farmId);
-        return toResponseWithSpend(saved);
+        Currency target = displayCurrency != null ? displayCurrency : Currency.XAF;
+        return toResponseWithSpend(saved, target);
     }
 
     @Override
@@ -159,7 +166,7 @@ public class InvestmentServiceImpl implements InvestmentService {
     public InvestmentResponse activate(UUID id, UUID farmId) {
         Investment investment = investmentRepo.findByIdAndFarmIdLive(id, farmId)
                 .orElseThrow(() -> new InvestmentNotFoundException("Investment not found with ID: " + id));
-        return toResponseWithSpend(doActivate(investment));
+        return toResponseWithSpend(doActivate(investment), Currency.XAF);
     }
 
     @Override
@@ -172,7 +179,7 @@ public class InvestmentServiceImpl implements InvestmentService {
             investmentRepo.saveAndFlush(investment);
             log.info("Investment {} deactivated for farm {}", id, farmId);
         }
-        return toResponseWithSpend(investment);
+        return toResponseWithSpend(investment, Currency.XAF);
     }
 
     private Investment doActivate(Investment target) {
@@ -191,12 +198,12 @@ public class InvestmentServiceImpl implements InvestmentService {
         return saved;
     }
 
-    private InvestmentResponse toResponseWithSpend(Investment inv) {
+    private InvestmentResponse toResponseWithSpend(Investment inv, Currency displayCurrency) {
         BigDecimal spent = investmentRepo.sumExpensesByInvestmentIdOrZero(inv.getId());
         Map<UUID, UserRef> users = userLookupPort.findUsers(
                 inv.getCreatedByUserId() == null
                         ? Set.of()
                         : Set.of(inv.getCreatedByUserId()));
-        return mapper.toResponse(inv, users, spent);
+        return mapper.toResponse(inv, users, spent, displayCurrency);
     }
 }

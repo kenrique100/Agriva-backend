@@ -41,4 +41,13 @@ public class HarvestResponse {
     private String incomeBookingStatus;
     private String incomeBookingError;
     private boolean voided;
+
+    private String displayCurrency;
+    private BigDecimal convertedUnitPrice;
+    private BigDecimal convertedSaleTotal;
+    private BigDecimal convertedAmountReceived;
+    private BigDecimal convertedDueBalance;
+    private BigDecimal exchangeRate;
+    private LocalDate exchangeRateDate;
+    private Boolean conversionAvailable;
 }

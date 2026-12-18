@@ -21,7 +21,10 @@ import com.agriva.payroll.utils.SalaryReceiptCalculator;
 import com.agriva.payroll.utils.SalaryReferenceGenerator;
 import com.agriva.payroll.utils.SalaryValidator;
 import com.agriva.personnel.models.entity.Personnel;
+import com.agriva.shared.currency.CurrencyConversionResult;
+import com.agriva.shared.currency.CurrencyConversionService;
 import com.agriva.shared.exception.BusinessException;
+import com.agriva.shared.models.enums.Currency;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -55,10 +58,12 @@ public class SalaryServiceImpl implements SalaryService {
     private final SalaryHelper helper;
     private final SalaryReferenceGenerator referenceGenerator;
     private final SalaryReceiptCalculator receiptCalculator;
+    private final CurrencyConversionService conversionService;
 
     @Override
     @Transactional
-    public SalaryPaymentResponse create(SalaryPaymentRequest req, UUID farmId, UUID actorUserId) {
+    public SalaryPaymentResponse create(SalaryPaymentRequest req, UUID farmId,
+                                        UUID actorUserId, Currency displayCurrency) {
         Personnel p = helper.loadPersonnel(req.getPersonnelId(), farmId);
         if (Boolean.TRUE.equals(p.getIsFarmOwner())) {
             throw new BusinessException("The farm owner cannot be paid a salary here.");
@@ -75,6 +80,7 @@ public class SalaryServiceImpl implements SalaryService {
                 .farmId(farmId)
                 .personnelId(p.getId())
                 .amount(req.getAmount())
+                .currency(Currency.XAF)
                 .paymentDate(req.getPaymentDate())
                 .status(SalaryPaymentStatus.PROCESSED)
                 .paymentReference(referenceGenerator.generate())
@@ -86,12 +92,11 @@ public class SalaryServiceImpl implements SalaryService {
             SalaryPayment saved = salaryRepository.saveAndFlush(sp);
             log.info("Salary {} paid for personnel {} — expense {}",
                     saved.getId(), p.getId(), expense.getId());
-            return mapper.toResponse(saved);
+            return enrich(mapper.toResponse(saved), displayCurrency);
         } catch (DataIntegrityViolationException e) {
             if (helper.isUniqueReferenceViolation(e)) {
                 throw new BusinessException(
-                        "Payment reference collision — please retry the request. "
-                                + "This is exceedingly rare.");
+                        "Payment reference collision — please retry the request.");
             }
             throw e;
         }
@@ -99,17 +104,18 @@ public class SalaryServiceImpl implements SalaryService {
 
     @Override
     @Transactional(readOnly = true)
-    public Page<SalaryPaymentResponse> list(UUID farmId, UUID personnelId, Pageable pageable) {
+    public Page<SalaryPaymentResponse> list(UUID farmId, UUID personnelId,
+                                            Pageable pageable, Currency displayCurrency) {
         Page<SalaryPayment> page = personnelId != null
                 ? salaryRepository.findByFarmIdAndPersonnelId(farmId, personnelId, pageable)
                 : salaryRepository.findByFarmId(farmId, pageable);
-        return page.map(mapper::toResponse);
+        return page.map(sp -> enrich(mapper.toResponse(sp), displayCurrency));
     }
 
     @Override
     @Transactional(readOnly = true)
-    public SalaryPaymentResponse get(UUID id, UUID farmId) {
-        return mapper.toResponse(helper.load(id, farmId));
+    public SalaryPaymentResponse get(UUID id, UUID farmId, Currency displayCurrency) {
+        return enrich(mapper.toResponse(helper.load(id, farmId)), displayCurrency);
     }
 
     @Override
@@ -118,22 +124,21 @@ public class SalaryServiceImpl implements SalaryService {
         SalaryPayment sp = helper.load(id, farmId);
         UUID expenseId = sp.getExpenseId();
         salaryRepository.delete(sp);
-        if (expenseId != null) {
-            helper.deleteExpense(expenseId);
-        }
+        if (expenseId != null) helper.deleteExpense(expenseId);
         log.info("Hard-deleted salary payment {} and linked expense {}", id, expenseId);
     }
 
     @Override
     @Transactional(readOnly = true)
-    public SalaryReceiptResponse getReceipt(UUID id, UUID farmId) {
-        return receiptCalculator.build(helper.loadReceiptData(id, farmId));
+    public SalaryReceiptResponse getReceipt(UUID id, UUID farmId, Currency displayCurrency) {
+        SalaryReceiptResponse base = receiptCalculator.build(helper.loadReceiptData(id, farmId));
+        return enrichReceipt(base, displayCurrency);
     }
 
     @Override
     @Transactional(readOnly = true)
-    public byte[] getReceiptPdf(UUID id, UUID farmId) {
-        return pdfReceiptService.generate(getReceipt(id, farmId));
+    public byte[] getReceiptPdf(UUID id, UUID farmId, Currency displayCurrency) {
+        return pdfReceiptService.generate(getReceipt(id, farmId, displayCurrency));
     }
 
     @Override
@@ -204,5 +209,37 @@ public class SalaryServiceImpl implements SalaryService {
             out.put(s.name(), stagedRepo.countByFarmIdAndStatus(farmId, s));
         }
         return out;
+    }
+
+    private SalaryPaymentResponse enrich(SalaryPaymentResponse base, Currency displayCurrency) {
+        Currency original = base.getCurrency() != null ? base.getCurrency() : Currency.XAF;
+        Currency target = displayCurrency != null ? displayCurrency : original;
+
+        CurrencyConversionResult conv = conversionService.convert(
+                base.getAmount(), original, target);
+
+        base.setCurrency(original);
+        base.setConvertedAmount(conv.convertedAmount());
+        base.setDisplayCurrency(target);
+        base.setExchangeRate(conv.exchangeRate());
+        base.setExchangeRateDate(conv.exchangeRateDate());
+        base.setConversionAvailable(conv.conversionAvailable());
+        return base;
+    }
+
+    private SalaryReceiptResponse enrichReceipt(SalaryReceiptResponse base, Currency displayCurrency) {
+        Currency original = base.getCurrency() != null ? base.getCurrency() : Currency.XAF;
+        Currency target = displayCurrency != null ? displayCurrency : original;
+
+        CurrencyConversionResult conv = conversionService.convert(
+                base.getAmount(), original, target);
+
+        base.setCurrency(original);
+        base.setConvertedAmount(conv.convertedAmount());
+        base.setDisplayCurrency(target);
+        base.setExchangeRate(conv.exchangeRate());
+        base.setExchangeRateDate(conv.exchangeRateDate());
+        base.setConversionAvailable(conv.conversionAvailable());
+        return base;
     }
 }

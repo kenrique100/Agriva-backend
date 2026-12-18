@@ -8,10 +8,12 @@ import com.agriva.finance.model.dto.response.IncomeSubmissionAck;
 import com.agriva.finance.service.IncomeService;
 import com.agriva.finance.utils.FinancePaginationValidator;
 import com.agriva.file.service.FileStorageService;
+import com.agriva.shared.currency.DisplayCurrencyResolver;
 import com.agriva.shared.models.dto.BatchStatusResponse;
 import com.agriva.shared.models.dto.BatchUploadResponse;
 import com.agriva.shared.models.dto.CursorPageResponse;
 import com.agriva.shared.models.dto.PageResponse;
+import com.agriva.shared.models.enums.Currency;
 import com.agriva.shared.security.AuthenticatedUser;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
@@ -42,6 +44,7 @@ public class IncomeController {
     private final IncomeService incomeService;
     private final FileStorageService fileStorageService;
     private final FinancePaginationValidator paginationValidator;
+    private final DisplayCurrencyResolver displayCurrencyResolver;
 
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @ResponseStatus(HttpStatus.ACCEPTED)
@@ -77,6 +80,7 @@ public class IncomeController {
             @AuthenticationPrincipal AuthenticatedUser u,
             @RequestParam(required = false) UUID pondId,
             @RequestParam(required = false) String sourceType,
+            @RequestParam(required = false) String displayCurrency,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size,
             @RequestParam(defaultValue = "incomeDate,desc") String sort) {
@@ -84,8 +88,9 @@ public class IncomeController {
         Sort.Direction dir = (parts.length > 1 && parts[1].equalsIgnoreCase("asc"))
                 ? Sort.Direction.ASC : Sort.Direction.DESC;
         PageRequest pr = paginationValidator.validate(page, size, Sort.by(dir, parts[0]), SORTABLE, parts[0]);
+        Currency target = displayCurrencyResolver.resolve(u.userId(), displayCurrency);
         return ResponseEntity.ok(PageResponse.of(incomeService.listIncomeFiltered(
-                u.farmId(), pondId, sourceType, pr)));
+                u.farmId(), pondId, sourceType, pr, target)));
     }
 
     @GetMapping("/cursor")
@@ -94,28 +99,34 @@ public class IncomeController {
             @RequestParam(required = false) UUID pondId,
             @RequestParam(required = false) String sourceType,
             @RequestParam(required = false) String cursor,
+            @RequestParam(required = false) String displayCurrency,
             @RequestParam(defaultValue = "10") int size) {
+        Currency target = displayCurrencyResolver.resolve(u.userId(), displayCurrency);
         return ResponseEntity.ok(incomeService.listIncomeByCursorFiltered(
-                u.farmId(), pondId, sourceType, cursor, size));
+                u.farmId(), pondId, sourceType, cursor, size, target));
     }
 
     @GetMapping("/{id}")
     public ResponseEntity<IncomeResponse> getOne(
             @AuthenticationPrincipal AuthenticatedUser u,
-            @PathVariable UUID id) {
-        return ResponseEntity.ok(incomeService.getIncome(id, u.farmId()));
+            @PathVariable UUID id,
+            @RequestParam(required = false) String displayCurrency) {
+        Currency target = displayCurrencyResolver.resolve(u.userId(), displayCurrency);
+        return ResponseEntity.ok(incomeService.getIncome(id, u.farmId(), target));
     }
 
     @PutMapping(value = "/{id}", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<IncomeResponse> update(
             @AuthenticationPrincipal AuthenticatedUser u,
             @PathVariable UUID id,
+            @RequestParam(required = false) String displayCurrency,
             @Valid @RequestPart("request") IncomeRequest request,
             @RequestPart(value = "file", required = false) MultipartFile file) {
         if (file != null && !file.isEmpty()) {
             request.setReceipt(fileStorageService.storeFile(file));
         }
-        return ResponseEntity.ok(incomeService.updateIncome(id, request, u.farmId()));
+        Currency target = displayCurrencyResolver.resolve(u.userId(), displayCurrency);
+        return ResponseEntity.ok(incomeService.updateIncome(id, request, u.farmId(), target));
     }
 
     @DeleteMapping("/{id}")
@@ -147,18 +158,23 @@ public class IncomeController {
     }
 
     @GetMapping("/stats")
-    public ResponseEntity<IncomeStatsResponse> getStats(@AuthenticationPrincipal AuthenticatedUser u) {
-        return ResponseEntity.ok(incomeService.getStats(u.farmId()));
+    public ResponseEntity<IncomeStatsResponse> getStats(
+            @AuthenticationPrincipal AuthenticatedUser u,
+            @RequestParam(required = false) String displayCurrency) {
+        Currency target = displayCurrencyResolver.resolve(u.userId(), displayCurrency);
+        return ResponseEntity.ok(incomeService.getStats(u.farmId(), target));
     }
 
     @GetMapping("/export")
     public void exportToCsv(
             @AuthenticationPrincipal AuthenticatedUser u,
+            @RequestParam(required = false) String displayCurrency,
             HttpServletResponse response) throws IOException {
+        Currency target = displayCurrencyResolver.resolve(u.userId(), displayCurrency);
         response.setContentType("text/csv");
         response.setHeader("Content-Disposition", "attachment; filename=\"incomes.csv\"");
         try (PrintWriter writer = response.getWriter()) {
-            incomeService.exportToCsv(u.farmId(), writer);
+            incomeService.exportToCsv(u.farmId(), writer, target);
         }
     }
 }

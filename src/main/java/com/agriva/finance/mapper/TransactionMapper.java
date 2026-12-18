@@ -11,20 +11,20 @@ public class TransactionMapper {
 
     public TransactionResponse toResponse(Transaction tx, String createdByUsername, String createdByRole,
                                           BigDecimal totalAmount, String primaryType) {
-        return new TransactionResponse(
-                tx.getId(),
-                tx.getFarmId(),
-                tx.getTransactionRef(),
-                tx.getOccurredAt(),
-                tx.getStatus().name(),
-                tx.getNotes(),
-                tx.getCreatedByUserId(),
-                createdByUsername,
-                createdByRole,
-                tx.getCreatedAt(),
-                tx.getUpdatedAt(),
-                totalAmount,
-                primaryType
-        );
+        return TransactionResponse.builder()
+                .id(tx.getId())
+                .farmId(tx.getFarmId())
+                .transactionRef(tx.getTransactionRef())
+                .occurredAt(tx.getOccurredAt())
+                .status(tx.getStatus().name())
+                .notes(tx.getNotes())
+                .createdByUserId(tx.getCreatedByUserId())
+                .createdByUsername(createdByUsername)
+                .createdByRole(createdByRole)
+                .createdAt(tx.getCreatedAt())
+                .updatedAt(tx.getUpdatedAt())
+                .totalAmount(totalAmount)
+                .primaryType(primaryType)
+                .build();
     }
 }
