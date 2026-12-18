@@ -18,12 +18,15 @@ import com.agriva.finance.utils.FinanceFarmValidator;
 import com.agriva.finance.utils.FinanceStatusParser;
 import com.agriva.finance.utils.IncomeExcelParser;
 import com.agriva.identity.port.FinanceUserLookupPort;
+import com.agriva.shared.currency.CurrencyConversionResult;
+import com.agriva.shared.currency.CurrencyConversionService;
 import com.agriva.shared.exception.DuplicateIncomeException;
 import com.agriva.shared.exception.IncomeNotFoundException;
 import com.agriva.shared.exception.ResourceNotFoundException;
 import com.agriva.shared.models.dto.BatchStatusResponse;
 import com.agriva.shared.models.dto.BatchUploadResponse;
 import com.agriva.shared.models.dto.CursorPageResponse;
+import com.agriva.shared.models.enums.Currency;
 import com.agriva.shared.models.enums.StagedStatus;
 import com.agriva.shared.models.ref.UserRef;
 import com.agriva.shared.utils.BatchParsedRow;
@@ -65,6 +68,7 @@ public class IncomeServiceImpl implements IncomeService {
     private final ObjectMapper objectMapper;
     private final FinanceCsvExporter csvExporter;
     private final FinanceFarmValidator farmValidator;
+    private final CurrencyConversionService conversionService;
 
     @Override
     public IncomeSubmissionAck submitIncome(IncomeRequest request, UUID farmId, UUID userId, String email) {
@@ -115,7 +119,8 @@ public class IncomeServiceImpl implements IncomeService {
         income.calculateDueBalance();
         Income saved = incomeRepo.save(income);
         log.info("Income {} created directly for farm {}", saved.getId(), farmId);
-        return mapper.toResponse(saved, lookupUsers(List.of(saved)));
+        Currency target = conversionService.getPreferredCurrency(userId);
+        return mapper.toResponse(saved, lookupUsers(List.of(saved)), target);
     }
 
     @Override
@@ -125,7 +130,8 @@ public class IncomeServiceImpl implements IncomeService {
             var existing = incomeRepo.findByFarmIdAndSourceTypeAndSourceIdAndDeletedAtIsNull(
                     farmId, request.getSourceType(), request.getSourceId());
             if (existing.isPresent()) {
-                return mapper.toResponse(existing.get(), lookupUsers(List.of(existing.get())));
+                Currency target = conversionService.getPreferredCurrency(userId);
+                return mapper.toResponse(existing.get(), lookupUsers(List.of(existing.get())), target);
             }
         }
         try {
@@ -133,7 +139,9 @@ public class IncomeServiceImpl implements IncomeService {
         } catch (org.springframework.dao.DataIntegrityViolationException e) {
             return incomeRepo.findByFarmIdAndSourceTypeAndSourceIdAndDeletedAtIsNull(
                             farmId, request.getSourceType(), request.getSourceId())
-                    .map(existing -> mapper.toResponse(existing, lookupUsers(List.of(existing))))
+                    .map(existing -> mapper.toResponse(existing,
+                            lookupUsers(List.of(existing)),
+                            conversionService.getPreferredCurrency(userId)))
                     .orElseThrow(() -> e);
         }
     }
@@ -208,23 +216,25 @@ public class IncomeServiceImpl implements IncomeService {
 
     @Override
     @Transactional(readOnly = true)
-    public Page<IncomeResponse> listIncomeFiltered(UUID farmId, UUID pondId, String sourceType, Pageable pageable) {
+    public Page<IncomeResponse> listIncomeFiltered(UUID farmId, UUID pondId, String sourceType, Pageable pageable, Currency displayCurrency) {
         Page<Income> page = incomeRepo.findFilteredLive(farmId, pondId, sourceType, pageable);
         Map<UUID, UserRef> users = lookupUsers(page.getContent());
-        return page.map(i -> mapper.toResponse(i, users));
+        Currency target = displayCurrency != null ? displayCurrency : Currency.XAF;
+        return page.map(i -> mapper.toResponse(i, users, target));
     }
 
     @Override
     @Transactional(readOnly = true)
-    public IncomeResponse getIncome(UUID id, UUID farmId) {
+    public IncomeResponse getIncome(UUID id, UUID farmId, Currency displayCurrency) {
         Income income = incomeRepo.findByIdAndFarmIdLive(id, farmId)
                 .orElseThrow(() -> new IncomeNotFoundException("Income not found with ID: " + id));
-        return mapper.toResponse(income, lookupUsers(List.of(income)));
+        Currency target = displayCurrency != null ? displayCurrency : Currency.XAF;
+        return mapper.toResponse(income, lookupUsers(List.of(income)), target);
     }
 
     @Override
     @Transactional
-    public IncomeResponse updateIncome(UUID id, IncomeRequest request, UUID farmId) {
+    public IncomeResponse updateIncome(UUID id, IncomeRequest request, UUID farmId, Currency displayCurrency) {
         Income income = incomeRepo.findByIdAndFarmIdLive(id, farmId)
                 .orElseThrow(() -> new IncomeNotFoundException("Income not found with ID: " + id));
 
@@ -260,7 +270,8 @@ public class IncomeServiceImpl implements IncomeService {
 
         Income saved = incomeRepo.save(income);
         log.info("Income {} updated for farm {}", id, farmId);
-        return mapper.toResponse(saved, lookupUsers(List.of(saved)));
+        Currency target = displayCurrency != null ? displayCurrency : Currency.XAF;
+        return mapper.toResponse(saved, lookupUsers(List.of(saved)), target);
     }
 
     @Override
@@ -295,22 +306,39 @@ public class IncomeServiceImpl implements IncomeService {
 
     @Override
     @Transactional(readOnly = true)
-    public IncomeStatsResponse getStats(UUID farmId) {
+    public IncomeStatsResponse getStats(UUID farmId, Currency displayCurrency) {
         BigDecimal received = incomeRepo.sumAmountReceivedByFarmId(farmId);
         BigDecimal expected = incomeRepo.sumExpectedAmountByFarmId(farmId);
         BigDecimal due = incomeRepo.sumDueBalanceByFarmId(farmId);
         long records = incomeRepo.countByFarmId(farmId);
-        return new IncomeStatsResponse(
-                received != null ? received : BigDecimal.ZERO,
-                expected != null ? expected : BigDecimal.ZERO,
-                due != null ? due : BigDecimal.ZERO,
-                records);
+
+        Currency target = displayCurrency != null ? displayCurrency : Currency.XAF;
+        BigDecimal receivedVal = received != null ? received : BigDecimal.ZERO;
+        BigDecimal expectedVal = expected != null ? expected : BigDecimal.ZERO;
+        BigDecimal dueVal = due != null ? due : BigDecimal.ZERO;
+        CurrencyConversionResult receivedConv = conversionService.convert(receivedVal, Currency.XAF, target);
+        CurrencyConversionResult expectedConv = conversionService.convert(expectedVal, Currency.XAF, target);
+        CurrencyConversionResult dueConv = conversionService.convert(dueVal, Currency.XAF, target);
+
+        return IncomeStatsResponse.builder()
+                .totalAmountReceived(receivedVal)
+                .totalExpectedAmount(expectedVal)
+                .totalDueBalance(dueVal)
+                .totalRecords(records)
+                .displayCurrency(target.name())
+                .convertedTotalAmountReceived(receivedConv.convertedAmount())
+                .convertedTotalExpectedAmount(expectedConv.convertedAmount())
+                .convertedTotalDueBalance(dueConv.convertedAmount())
+                .conversionAvailable(Boolean.TRUE.equals(receivedConv.conversionAvailable())
+                        && Boolean.TRUE.equals(expectedConv.conversionAvailable())
+                        && Boolean.TRUE.equals(dueConv.conversionAvailable()))
+                .build();
     }
 
     @Override
     @Transactional(readOnly = true)
     public CursorPageResponse<IncomeResponse> listIncomeByCursorFiltered(
-            UUID farmId, UUID pondId, String sourceType, String cursor, int size) {
+            UUID farmId, UUID pondId, String sourceType, String cursor, int size, Currency displayCurrency) {
         int cappedSize = Math.clamp(size, 1, 10);
         Pageable limit = PageRequest.of(0, cappedSize + 1);
 
@@ -327,7 +355,8 @@ public class IncomeServiceImpl implements IncomeService {
         boolean hasNext = rows.size() > cappedSize;
         List<Income> page = hasNext ? rows.subList(0, cappedSize) : rows;
         Map<UUID, UserRef> users = lookupUsers(page);
-        List<IncomeResponse> dtos = page.stream().map(i -> mapper.toResponse(i, users)).toList();
+        Currency target = displayCurrency != null ? displayCurrency : Currency.XAF;
+        List<IncomeResponse> dtos = page.stream().map(i -> mapper.toResponse(i, users, target)).toList();
         String nextCursor = hasNext
                 ? CursorCodec.encode(page.get(page.size() - 1).getIncomeDate(),
                 page.get(page.size() - 1).getId())
@@ -338,22 +367,28 @@ public class IncomeServiceImpl implements IncomeService {
 
     @Override
     @Transactional(readOnly = true)
-    public void exportToCsv(UUID farmId, PrintWriter writer) {
+    public void exportToCsv(UUID farmId, PrintWriter writer, Currency displayCurrency) {
         List<Income> incomes = incomeRepo.findByFarmIdLive(farmId, Pageable.unpaged()).getContent();
         Map<UUID, UserRef> users = lookupUsers(incomes);
+        Currency target = displayCurrency != null ? displayCurrency : Currency.XAF;
 
-        writer.println("ID,Date,Reason,Category,Amount Received,Expected Amount,Due Balance,Currency,Qty Received,Pond ID,Created By,Receipt URL");
+        writer.println("ID,Date,Reason,Category,Amount Received,Expected Amount,Due Balance,Currency,Display Currency,Converted Amount Received,Converted Expected Amount,Converted Due Balance,Qty Received,Pond ID,Created By,Receipt URL");
         for (Income i : incomes) {
             String createdBy = "N/A";
             if (i.getCreatedByUserId() != null) {
                 UserRef ref = users.get(i.getCreatedByUserId());
                 createdBy = ref != null ? ref.username() : "deleted-user";
             }
-            writer.printf("%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s%n",
+            CurrencyConversionResult receivedConv = conversionService.convert(i.getAmountReceived(), i.getCurrency(), target);
+            CurrencyConversionResult expConv = conversionService.convert(i.getExpectedAmount(), i.getCurrency(), target);
+            CurrencyConversionResult dueConv = conversionService.convert(i.getDueBalance(), i.getCurrency(), target);
+            writer.printf("%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s%n",
                     i.getId(), i.getIncomeDate(),
                     csvExporter.escape(i.getReason()), i.getCategory(),
                     i.getAmountReceived(), i.getExpectedAmount(), i.getDueBalance(),
-                    i.getCurrency(), i.getQuantity(),
+                    i.getCurrency(), target.name(),
+                    receivedConv.convertedAmount(), expConv.convertedAmount(), dueConv.convertedAmount(),
+                    i.getQuantity(),
                     i.getPondId() == null ? "" : i.getPondId(),
                     csvExporter.escape(createdBy), csvExporter.escape(i.getReceipt()));
         }

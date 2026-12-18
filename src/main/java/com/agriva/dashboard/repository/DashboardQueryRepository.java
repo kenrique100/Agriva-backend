@@ -1,5 +1,7 @@
 package com.agriva.dashboard.repository;
 
+import com.agriva.shared.models.enums.Currency;
+
 import java.math.BigDecimal;
 import java.util.Map;
 import java.util.UUID;
@@ -16,18 +18,22 @@ public interface DashboardQueryRepository {
             long incomeCount,
             long expenseCount,
             long investmentCount,
-            BigDecimal totalIncome,
-            BigDecimal totalExpense,
-            BigDecimal totalInvestment
+            Map<Currency, BigDecimal> incomeByCurrency,
+            Map<Currency, BigDecimal> expenseByCurrency,
+            Map<Currency, BigDecimal> investmentByCurrency
     ) {
         public static Totals empty() {
-            return new Totals(0, 0, 0, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO);
+            return new Totals(
+                    0, 0, 0,
+                    Map.of(),
+                    Map.of(),
+                    Map.of());
         }
 
         public boolean hasMixedCurrency() {
-            return totalIncome == null
-                    || totalExpense == null
-                    || totalInvestment == null;
+            return incomeByCurrency.size() > 1
+                    || expenseByCurrency.size() > 1
+                    || investmentByCurrency.size() > 1;
         }
     }
 }

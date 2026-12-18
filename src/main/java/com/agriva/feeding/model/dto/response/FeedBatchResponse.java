@@ -1,7 +1,9 @@
 package com.agriva.feeding.model.dto.response;
 
+import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
+import lombok.NoArgsConstructor;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -10,6 +12,8 @@ import java.util.UUID;
 
 @Data
 @Builder
+@NoArgsConstructor
+@AllArgsConstructor
 public class FeedBatchResponse {
     private UUID id;
     private UUID farmId;
@@ -32,4 +36,10 @@ public class FeedBatchResponse {
     private String qualityStatus;
     private String storageLocation;
     private String productionStatus;
+
+    private String displayCurrency;
+    private BigDecimal convertedCostTotal;
+    private BigDecimal exchangeRate;
+    private LocalDate exchangeRateDate;
+    private Boolean conversionAvailable;
 }

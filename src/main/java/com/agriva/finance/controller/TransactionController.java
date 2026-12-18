@@ -5,7 +5,9 @@ import com.agriva.finance.model.dto.response.TransactionResponse;
 import com.agriva.finance.model.dto.response.TransactionSummaryResponse;
 import com.agriva.finance.service.TransactionService;
 import com.agriva.finance.utils.FinancePaginationValidator;
+import com.agriva.shared.currency.DisplayCurrencyResolver;
 import com.agriva.shared.models.dto.PageResponse;
+import com.agriva.shared.models.enums.Currency;
 import com.agriva.shared.security.AuthenticatedUser;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
@@ -33,6 +35,7 @@ public class TransactionController {
 
     private final TransactionService transactionService;
     private final FinancePaginationValidator paginationValidator;
+    private final DisplayCurrencyResolver displayCurrencyResolver;
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
@@ -46,26 +49,32 @@ public class TransactionController {
     @GetMapping
     public ResponseEntity<PageResponse<TransactionResponse>> list(
             @AuthenticationPrincipal AuthenticatedUser u,
+            @RequestParam(required = false) String displayCurrency,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size) {
         PageRequest pr = paginationValidator.validate(
                 page, size, Sort.by(Sort.Direction.DESC, "occurredAt"), SORTABLE, "occurredAt");
-        return ResponseEntity.ok(PageResponse.of(transactionService.list(u.farmId(), pr)));
+        Currency target = displayCurrencyResolver.resolve(u.userId(), displayCurrency);
+        return ResponseEntity.ok(PageResponse.of(transactionService.list(u.farmId(), pr, target)));
     }
 
     @GetMapping("/{id}")
     public ResponseEntity<TransactionResponse> getOne(
             @AuthenticationPrincipal AuthenticatedUser u,
-            @PathVariable UUID id) {
-        return ResponseEntity.ok(transactionService.get(id, u.farmId()));
+            @PathVariable UUID id,
+            @RequestParam(required = false) String displayCurrency) {
+        Currency target = displayCurrencyResolver.resolve(u.userId(), displayCurrency);
+        return ResponseEntity.ok(transactionService.get(id, u.farmId(), target));
     }
 
     @PutMapping("/{id}")
     public ResponseEntity<TransactionResponse> update(
             @AuthenticationPrincipal AuthenticatedUser u,
             @PathVariable UUID id,
+            @RequestParam(required = false) String displayCurrency,
             @Valid @RequestBody TransactionRequest request) {
-        return ResponseEntity.ok(transactionService.update(id, request, u.farmId()));
+        Currency target = displayCurrencyResolver.resolve(u.userId(), displayCurrency);
+        return ResponseEntity.ok(transactionService.update(id, request, u.farmId(), target));
     }
 
     @DeleteMapping("/{id}")
@@ -96,8 +105,10 @@ public class TransactionController {
     @GetMapping("/{id}/summary")
     public ResponseEntity<TransactionSummaryResponse> summary(
             @AuthenticationPrincipal AuthenticatedUser u,
-            @PathVariable UUID id) {
-        return ResponseEntity.ok(transactionService.summary(id, u.farmId()));
+            @PathVariable UUID id,
+            @RequestParam(required = false) String displayCurrency) {
+        Currency target = displayCurrencyResolver.resolve(u.userId(), displayCurrency);
+        return ResponseEntity.ok(transactionService.summary(id, u.farmId(), target));
     }
 
     @GetMapping("/stats")
@@ -108,11 +119,13 @@ public class TransactionController {
     @GetMapping("/export")
     public void exportToCsv(
             @AuthenticationPrincipal AuthenticatedUser u,
+            @RequestParam(required = false) String displayCurrency,
             HttpServletResponse response) throws IOException {
+        Currency target = displayCurrencyResolver.resolve(u.userId(), displayCurrency);
         response.setContentType("text/csv");
         response.setHeader("Content-Disposition", "attachment; filename=\"transactions.csv\"");
         try (PrintWriter writer = response.getWriter()) {
-            transactionService.exportToCsv(u.farmId(), writer);
+            transactionService.exportToCsv(u.farmId(), writer, target);
         }
     }
 

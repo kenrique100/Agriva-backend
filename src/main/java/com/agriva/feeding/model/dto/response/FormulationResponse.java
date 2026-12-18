@@ -9,6 +9,7 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
@@ -39,6 +40,12 @@ public class FormulationResponse {
     private UUID expenseSubmissionId;
     private UUID forecastId;
 
+    private String displayCurrency;
+    private BigDecimal convertedTotalCost;
+    private BigDecimal exchangeRate;
+    private LocalDate exchangeRateDate;
+    private Boolean conversionAvailable;
+
     @Data
     @Builder
     @NoArgsConstructor
@@ -51,5 +58,9 @@ public class FormulationResponse {
         private BigDecimal percentage;
         private BigDecimal unitCost;
         private BigDecimal lineCost;
+
+        private BigDecimal convertedUnitCost;
+        private BigDecimal convertedLineCost;
+        private Boolean lineConversionAvailable;
     }
 }

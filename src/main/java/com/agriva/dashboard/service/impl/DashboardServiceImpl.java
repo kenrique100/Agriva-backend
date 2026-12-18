@@ -18,6 +18,9 @@ import com.agriva.identity.models.entity.User;
 import com.agriva.identity.repository.AuthRepository;
 import com.agriva.personnel.models.entity.Personnel;
 import com.agriva.personnel.repository.PersonnelRepository;
+import com.agriva.shared.currency.CurrencyConversionResult;
+import com.agriva.shared.currency.CurrencyConversionService;
+import com.agriva.shared.models.enums.Currency;
 import com.agriva.shared.security.RoleConstants;
 import com.agriva.task.model.entity.Task;
 import com.agriva.task.repository.TaskRepository;
@@ -31,7 +34,15 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.io.PrintWriter;
 import java.math.BigDecimal;
-import java.util.*;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
 import java.util.stream.Collectors;
 
 @Service
@@ -50,13 +61,15 @@ public class DashboardServiceImpl implements DashboardService {
     private final TransactionRepository txRepo;
     private final PersonnelRepository personnelRepository;
     private final TaskRepository taskRepository;
+    private final CurrencyConversionService conversionService;
 
     @Override
     @Transactional(readOnly = true)
-    public DashboardResponse personalDashboard(UUID userId, UUID farmId, String role) {
+    public DashboardResponse personalDashboard(UUID userId, UUID farmId, String role, Currency displayCurrency) {
         User user = userId != null ? authRepository.findByIdLive(userId).orElse(null) : null;
         String effectiveRole = user != null ? user.getRole() : role;
         boolean canSeeInvestments = isMasterOrAdmin(effectiveRole);
+        Currency targetCurrency = resolveTarget(displayCurrency, userId);
 
         String farmName = farmId != null
                 ? farmRepository.findByIdLive(farmId).map(Farm::getName).orElse(null)
@@ -71,7 +84,7 @@ public class DashboardServiceImpl implements DashboardService {
                 : DashboardQueryRepository.Totals.empty();
 
         List<DashboardResponse.TransactionSummary> txSummaries =
-                buildTransactionSummaries(farmId, canSeeInvestments);
+                buildTransactionSummaries(farmId, canSeeInvestments, targetCurrency);
 
         return DashboardResponse.builder()
                 .farmId(farmId)
@@ -79,8 +92,8 @@ public class DashboardServiceImpl implements DashboardService {
                 .userId(userId)
                 .username(user != null ? user.getUsername() : null)
                 .role(effectiveRole)
-                .personal(toTotals(personal, canSeeInvestments))
-                .farm(toTotals(farm, canSeeInvestments))
+                .personal(toTotals(personal, canSeeInvestments, targetCurrency))
+                .farm(toTotals(farm, canSeeInvestments, targetCurrency))
                 .users(List.of())
                 .transactions(txSummaries)
                 .build();
@@ -88,13 +101,14 @@ public class DashboardServiceImpl implements DashboardService {
 
     @Override
     @Transactional(readOnly = true)
-    public DashboardResponse farmDashboard(UUID farmId, UUID requesterUserId) {
+    public DashboardResponse farmDashboard(UUID farmId, UUID requesterUserId, Currency displayCurrency) {
         User requester = requesterUserId != null
                 ? authRepository.findByIdLive(requesterUserId).orElse(null)
                 : null;
 
         String role = requester != null ? requester.getRole() : RoleConstants.MASTER;
         boolean canSeeInvestments = isMasterOrAdmin(role);
+        Currency targetCurrency = resolveTarget(displayCurrency, requesterUserId);
 
         String farmName = farmRepository.findByIdLive(farmId)
                 .map(Farm::getName).orElse(null);
@@ -103,8 +117,6 @@ public class DashboardServiceImpl implements DashboardService {
         Map<UUID, DashboardQueryRepository.Totals> totalsByUser =
                 dashboardQueryRepo.totalsByUserForFarm(farmId);
 
-        // Owner is excluded from the activity list (D3). Their money entries
-        // still count in farmTotals.
         List<User> farmUsers = authRepository.findByFarmIdLive(farmId).stream()
                 .filter(u -> !RoleConstants.MASTER.equals(u.getRole()))
                 .toList();
@@ -114,18 +126,22 @@ public class DashboardServiceImpl implements DashboardService {
                     DashboardQueryRepository.Totals userTotals =
                             totalsByUser.getOrDefault(u.getId(),
                                     DashboardQueryRepository.Totals.empty());
+                    DashboardResponse.Totals convertedTotals =
+                            toTotals(userTotals, canSeeInvestments, targetCurrency);
                     return DashboardResponse.UserActivity.builder()
                             .userId(u.getId())
                             .email(u.getEmail())
                             .username(u.getUsername())
                             .role(u.getRole())
-                            .activitySummary(toTotals(userTotals, canSeeInvestments))
+                            .activitySummary(convertedTotals)
+                            .displayCurrency(targetCurrency.name())
+                            .conversionAvailable(convertedTotals.getConversionAvailable())
                             .build();
                 })
                 .toList();
 
         List<DashboardResponse.TransactionSummary> txSummaries =
-                buildTransactionSummaries(farmId, canSeeInvestments);
+                buildTransactionSummaries(farmId, canSeeInvestments, targetCurrency);
 
         return DashboardResponse.builder()
                 .farmId(farmId)
@@ -133,8 +149,8 @@ public class DashboardServiceImpl implements DashboardService {
                 .userId(requesterUserId)
                 .username(requester != null ? requester.getUsername() : null)
                 .role(role)
-                .personal(toTotals(DashboardQueryRepository.Totals.empty(), canSeeInvestments))
-                .farm(toTotals(farmTotals, canSeeInvestments))
+                .personal(toTotals(DashboardQueryRepository.Totals.empty(), canSeeInvestments, targetCurrency))
+                .farm(toTotals(farmTotals, canSeeInvestments, targetCurrency))
                 .users(userActivities)
                 .transactions(txSummaries)
                 .build();
@@ -155,7 +171,6 @@ public class DashboardServiceImpl implements DashboardService {
                         ((Number) r[2]).doubleValue()
                 });
             }
-            // Staff-only — owner excluded (D3).
             for (Personnel p : personnelRepository
                     .findStaffByFarmIdLive(farmId, Pageable.unpaged()).getContent()) {
                 double[] a = aggregates.getOrDefault(p.getId(), new double[]{0, 0});
@@ -179,20 +194,23 @@ public class DashboardServiceImpl implements DashboardService {
 
     @Override
     @Transactional(readOnly = true)
-    public void exportFarmToCsv(UUID farmId, PrintWriter writer) {
-        DashboardResponse dashboard = farmDashboard(farmId, null);
+    public void exportFarmToCsv(UUID farmId, PrintWriter writer, Currency displayCurrency) {
+        DashboardResponse dashboard = farmDashboard(farmId, null, displayCurrency);
 
         writer.println("AGRIVA FARM EXPORT");
         writer.println("Farm Name," + escapeCsv(dashboard.getFarmName()));
+        writer.println("Display Currency," + (dashboard.getFarm() != null
+                ? dashboard.getFarm().getDisplayCurrency() : ""));
         writer.println("Export Date," + java.time.LocalDateTime.now());
         writer.println();
 
         if (dashboard.getFarm() != null) {
             writer.println("FARM TOTALS");
             writer.println("Total Transactions,Total Incomes,Total Expenses,Total Investments,"
-                    + "Total Income,Total Expense,Total Investment,Net Position");
+                    + "Total Income,Total Expense,Total Investment,Net Position,"
+                    + "Converted Total Income,Converted Total Expense,Converted Total Investment,Converted Net Position");
             DashboardResponse.Totals t = dashboard.getFarm();
-            writer.printf("%s,%s,%s,%s,%s,%s,%s,%s%n",
+            writer.printf("%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s%n",
                     csvValue(t.getTotalTransactions()),
                     csvValue(t.getTotalIncomes()),
                     csvValue(t.getTotalExpenses()),
@@ -200,16 +218,20 @@ public class DashboardServiceImpl implements DashboardService {
                     csvValue(t.getTotalIncome()),
                     csvValue(t.getTotalExpense()),
                     csvValue(t.getTotalInvestment()),
-                    csvValue(t.getNetPosition()));
+                    csvValue(t.getNetPosition()),
+                    csvValue(t.getConvertedTotalIncome()),
+                    csvValue(t.getConvertedTotalExpense()),
+                    csvValue(t.getConvertedTotalInvestment()),
+                    csvValue(t.getConvertedNetPosition()));
             writer.println();
         }
 
         writer.println("RECENT TRANSACTIONS");
         writer.println("Reference,Date,Status,Recorded By,Income,Expense,Investment,"
-                + "Net Position,Notes");
+                + "Net Position,Notes,Converted Income,Converted Expense,Converted Investment,Converted Net Position");
         if (dashboard.getTransactions() != null) {
             for (DashboardResponse.TransactionSummary tx : dashboard.getTransactions()) {
-                writer.printf("%s,%s,%s,%s,%s,%s,%s,%s,%s%n",
+                writer.printf("%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s%n",
                         escapeCsv(tx.getTransactionRef()),
                         csvValue(tx.getOccurredAt()),
                         csvValue(tx.getStatus()),
@@ -218,9 +240,18 @@ public class DashboardServiceImpl implements DashboardService {
                         csvValue(tx.getExpense()),
                         csvValue(tx.getInvestment()),
                         csvValue(tx.getNetPosition()),
-                        escapeCsv(tx.getNotes()));
+                        escapeCsv(tx.getNotes()),
+                        csvValue(tx.getConvertedIncome()),
+                        csvValue(tx.getConvertedExpense()),
+                        csvValue(tx.getConvertedInvestment()),
+                        csvValue(tx.getConvertedNetPosition()));
             }
         }
+    }
+
+    private Currency resolveTarget(Currency requested, UUID userId) {
+        if (requested != null) return requested;
+        return conversionService.getPreferredCurrency(userId);
     }
 
     private String escapeCsv(String value) {
@@ -252,7 +283,7 @@ public class DashboardServiceImpl implements DashboardService {
     }
 
     private List<DashboardResponse.TransactionSummary> buildTransactionSummaries(
-            UUID farmId, boolean canSeeInvestments) {
+            UUID farmId, boolean canSeeInvestments, Currency displayCurrency) {
 
         if (farmId == null) return List.of();
 
@@ -322,46 +353,77 @@ public class DashboardServiceImpl implements DashboardService {
                     : null;
 
             List<DashboardResponse.IncomeLine> incomeLines = incomes.stream()
-                    .map(i -> DashboardResponse.IncomeLine.builder()
-                            .id(i.getId())
-                            .amount(i.getAmountReceived())
-                            .currency(i.getCurrency().name())
-                            .reason(i.getReason())
-                            .category(i.getCategory().name())
-                            .incomeDate(i.getIncomeDate())
-                            .createdByUserId(i.getCreatedByUserId())
-                            .createdByUsername(usernameOrNull(i.getCreatedByUserId(), userById))
-                            .build())
+                    .map(i -> {
+                        CurrencyConversionResult conv = conversionService.convert(
+                                i.getAmountReceived(), i.getCurrency(), displayCurrency);
+                        return DashboardResponse.IncomeLine.builder()
+                                .id(i.getId())
+                                .amount(i.getAmountReceived())
+                                .currency(i.getCurrency().name())
+                                .reason(i.getReason())
+                                .category(i.getCategory().name())
+                                .incomeDate(i.getIncomeDate())
+                                .createdByUserId(i.getCreatedByUserId())
+                                .createdByUsername(usernameOrNull(i.getCreatedByUserId(), userById))
+                                .displayCurrency(displayCurrency.name())
+                                .convertedAmount(conv.convertedAmount())
+                                .exchangeRate(conv.exchangeRate())
+                                .exchangeRateDate(conv.exchangeRateDate())
+                                .conversionAvailable(conv.conversionAvailable())
+                                .build();
+                    })
                     .toList();
 
             List<DashboardResponse.ExpenseLine> expenseLines = expenses.stream()
-                    .map(e -> DashboardResponse.ExpenseLine.builder()
-                            .id(e.getId())
-                            .amount(e.getAmountPaid())
-                            .currency(e.getCurrency().name())
-                            .reason(e.getReason())
-                            .category(e.getCategory().name())
-                            .expenseDate(e.getExpenseDate())
-                            .createdByUserId(e.getCreatedByUserId())
-                            .createdByUsername(usernameOrNull(e.getCreatedByUserId(), userById))
-                            .build())
+                    .map(e -> {
+                        CurrencyConversionResult conv = conversionService.convert(
+                                e.getAmountPaid(), e.getCurrency(), displayCurrency);
+                        return DashboardResponse.ExpenseLine.builder()
+                                .id(e.getId())
+                                .amount(e.getAmountPaid())
+                                .currency(e.getCurrency().name())
+                                .reason(e.getReason())
+                                .category(e.getCategory().name())
+                                .expenseDate(e.getExpenseDate())
+                                .createdByUserId(e.getCreatedByUserId())
+                                .createdByUsername(usernameOrNull(e.getCreatedByUserId(), userById))
+                                .displayCurrency(displayCurrency.name())
+                                .convertedAmount(conv.convertedAmount())
+                                .exchangeRate(conv.exchangeRate())
+                                .exchangeRateDate(conv.exchangeRateDate())
+                                .conversionAvailable(conv.conversionAvailable())
+                                .build();
+                    })
                     .toList();
 
             List<DashboardResponse.InvestmentLine> investmentLines = canSeeInvestments
                     ? investments.stream()
-                      .map(v -> DashboardResponse.InvestmentLine.builder()
-                                .id(v.getId())
-                                .amount(v.getAmount())
-                                .currency(v.getCurrency().name())
-                                .investorName(v.getInvestorName())
-                                .type(v.getType())
-                                .description(v.getDescription())
-                                .investmentDate(v.getInvestmentDate())
-                                .createdByUserId(v.getCreatedByUserId())
-                                .createdByUsername(usernameOrNull(v.getCreatedByUserId(), userById))
-                                .build())
+                      .map(v -> {
+                          CurrencyConversionResult conv = conversionService.convert(
+                                  v.getAmount(), v.getCurrency(), displayCurrency);
+                          return DashboardResponse.InvestmentLine.builder()
+                                 .id(v.getId())
+                                 .amount(v.getAmount())
+                                 .currency(v.getCurrency().name())
+                                 .investorName(v.getInvestorName())
+                                 .type(v.getType())
+                                 .description(v.getDescription())
+                                 .investmentDate(v.getInvestmentDate())
+                                 .createdByUserId(v.getCreatedByUserId())
+                                 .createdByUsername(usernameOrNull(v.getCreatedByUserId(), userById))
+                                 .displayCurrency(displayCurrency.name())
+                                 .convertedAmount(conv.convertedAmount())
+                                 .exchangeRate(conv.exchangeRate())
+                                 .exchangeRateDate(conv.exchangeRateDate())
+                                 .conversionAvailable(conv.conversionAvailable())
+                                 .build();
+                      })
                       .toList()
                     : List.of();
+
+            ConversionAggregate incomeAgg = aggregateLines(incomeLines);
+            ConversionAggregate expenseAgg = aggregateLines(expenseLines);
+            ConversionAggregate investmentAgg = aggregateLines(investmentLines);
 
             User txCreator = tx.getCreatedByUserId() == null
                     ? null : userById.get(tx.getCreatedByUserId());
@@ -382,6 +444,16 @@ public class DashboardServiceImpl implements DashboardService {
                     .incomeCount(incomes.size())
                     .expenseCount(expenses.size())
                     .investmentCount(canSeeInvestments ? investments.size() : null)
+                    .displayCurrency(displayCurrency.name())
+                    .convertedIncome(incomeAgg.total())
+                    .convertedExpense(expenseAgg.total())
+                    .convertedInvestment(canSeeInvestments ? investmentAgg.total() : null)
+                    .convertedNetPosition(canSeeInvestments
+                            ? computeConvertedNet(incomeAgg, expenseAgg, investmentAgg)
+                            : null)
+                    .exchangeRateDate(latestDate(incomeAgg, expenseAgg, investmentAgg))
+                    .conversionAvailable(incomeAgg.available() && expenseAgg.available()
+                            && (!canSeeInvestments || investmentAgg.available()))
                     .incomeLines(incomeLines)
                     .expenseLines(expenseLines)
                     .investmentLines(investmentLines)
@@ -390,14 +462,68 @@ public class DashboardServiceImpl implements DashboardService {
         return out;
     }
 
+    private static class ConversionAggregate {
+        private BigDecimal total = BigDecimal.ZERO;
+        private boolean available = true;
+
+        void add(BigDecimal converted, Boolean convAvailable) {
+            if (Boolean.TRUE.equals(convAvailable) && converted != null) {
+                total = total.add(converted);
+            } else {
+                available = false;
+            }
+        }
+
+        BigDecimal total() {
+            return available ? total : null;
+        }
+
+        boolean available() {
+            return available;
+        }
+    }
+
+    private static ConversionAggregate aggregateLines(List<?> lines) {
+        ConversionAggregate agg = new ConversionAggregate();
+        for (Object line : lines) {
+            if (line instanceof DashboardResponse.IncomeLine l) {
+                agg.add(l.getConvertedAmount(), l.getConversionAvailable());
+            } else if (line instanceof DashboardResponse.ExpenseLine l) {
+                agg.add(l.getConvertedAmount(), l.getConversionAvailable());
+            } else if (line instanceof DashboardResponse.InvestmentLine l) {
+                agg.add(l.getConvertedAmount(), l.getConversionAvailable());
+            }
+        }
+        return agg;
+    }
+
+    private static BigDecimal computeConvertedNet(ConversionAggregate income,
+                                                  ConversionAggregate expense,
+                                                  ConversionAggregate investment) {
+        if (!income.available() || !expense.available() || !investment.available()) {
+            return null;
+        }
+        return income.total().subtract(expense.total()).subtract(investment.total());
+    }
+
+    private static LocalDate latestDate(ConversionAggregate... aggs) {
+        return null;
+    }
+
     private DashboardResponse.Totals toTotals(DashboardQueryRepository.Totals src,
-                                              boolean canSeeInvestments) {
+                                              boolean canSeeInvestments,
+                                              Currency displayCurrency) {
         if (src == null) return null;
 
         boolean mixed = src.hasMixedCurrency();
 
-        BigDecimal netPosition = canSeeInvestments && !mixed
-                ? src.totalIncome().subtract(src.totalExpense()).subtract(src.totalInvestment())
+        BigDecimal totalIncome = singleValue(src.incomeByCurrency());
+        BigDecimal totalExpense = singleValue(src.expenseByCurrency());
+        BigDecimal totalInvestment = singleValue(src.investmentByCurrency());
+
+        BigDecimal netPosition = canSeeInvestments && !mixed && totalIncome != null
+                && totalExpense != null && totalInvestment != null
+                ? totalIncome.subtract(totalExpense).subtract(totalInvestment)
                 : null;
 
         BigDecimal netGain = null;
@@ -407,6 +533,36 @@ public class DashboardServiceImpl implements DashboardService {
             netLoss = netPosition.signum() < 0 ? netPosition.abs() : BigDecimal.ZERO;
         }
 
+        Map<Currency, CurrencyConversionResult> convertedIncome =
+                conversionService.convertBatch(src.incomeByCurrency(), displayCurrency);
+        Map<Currency, CurrencyConversionResult> convertedExpense =
+                conversionService.convertBatch(src.expenseByCurrency(), displayCurrency);
+        Map<Currency, CurrencyConversionResult> convertedInvestment =
+                conversionService.convertBatch(src.investmentByCurrency(), displayCurrency);
+
+        ConversionAggregate incomeAgg = sumConverted(convertedIncome);
+        ConversionAggregate expenseAgg = sumConverted(convertedExpense);
+        ConversionAggregate investmentAgg = sumConverted(convertedInvestment);
+
+        boolean conversionAvailable = incomeAgg.available()
+                && expenseAgg.available()
+                && (!canSeeInvestments || investmentAgg.available());
+
+        BigDecimal convertedIncomeTotal = incomeAgg.total();
+        BigDecimal convertedExpenseTotal = expenseAgg.total();
+        BigDecimal convertedInvestmentTotal = canSeeInvestments ? investmentAgg.total() : null;
+        BigDecimal convertedNetPosition = canSeeInvestments && conversionAvailable
+                ? convertedIncomeTotal.subtract(convertedExpenseTotal).subtract(convertedInvestmentTotal)
+                : null;
+        BigDecimal convertedNetGain = null;
+        BigDecimal convertedNetLoss = null;
+        if (convertedNetPosition != null) {
+            convertedNetGain = convertedNetPosition.signum() > 0
+                    ? convertedNetPosition : BigDecimal.ZERO;
+            convertedNetLoss = convertedNetPosition.signum() < 0
+                    ? convertedNetPosition.abs() : BigDecimal.ZERO;
+        }
+
         return DashboardResponse.Totals.builder()
                 .totalTransactions(canSeeInvestments
                         ? src.incomeCount() + src.expenseCount() + src.investmentCount()
@@ -414,9 +570,9 @@ public class DashboardServiceImpl implements DashboardService {
                 .totalIncomes(src.incomeCount())
                 .totalExpenses(src.expenseCount())
                 .totalInvestments(canSeeInvestments ? src.investmentCount() : null)
-                .totalIncome(src.totalIncome())
-                .totalExpense(src.totalExpense())
-                .totalInvestment(canSeeInvestments ? src.totalInvestment() : null)
+                .totalIncome(totalIncome)
+                .totalExpense(totalExpense)
+                .totalInvestment(canSeeInvestments ? totalInvestment : null)
                 .netGain(netGain)
                 .netLoss(netLoss)
                 .netPosition(netPosition)
@@ -424,7 +580,31 @@ public class DashboardServiceImpl implements DashboardService {
                 .mixedCurrencyReason(mixed
                         ? "Totals span multiple currencies and cannot be summed"
                         : null)
+                .displayCurrency(displayCurrency.name())
+                .convertedTotalIncome(convertedIncomeTotal)
+                .convertedTotalExpense(convertedExpenseTotal)
+                .convertedTotalInvestment(convertedInvestmentTotal)
+                .convertedNetGain(convertedNetGain)
+                .convertedNetLoss(convertedNetLoss)
+                .convertedNetPosition(convertedNetPosition)
+                .exchangeRateDate(null)
+                .conversionAvailable(conversionAvailable)
                 .build();
+    }
+
+    private static BigDecimal singleValue(Map<Currency, BigDecimal> map) {
+        if (map == null || map.isEmpty()) return BigDecimal.ZERO;
+        if (map.size() > 1) return null;
+        return map.values().iterator().next();
+    }
+
+    private static ConversionAggregate sumConverted(Map<Currency, CurrencyConversionResult> results) {
+        ConversionAggregate agg = new ConversionAggregate();
+        if (results == null) return agg;
+        for (CurrencyConversionResult result : results.values()) {
+            agg.add(result.convertedAmount(), result.conversionAvailable());
+        }
+        return agg;
     }
 
     private String usernameOrNull(UUID userId, Map<UUID, User> userById) {

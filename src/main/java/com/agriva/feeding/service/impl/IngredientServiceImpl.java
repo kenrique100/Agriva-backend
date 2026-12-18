@@ -31,10 +31,13 @@ import com.agriva.feeding.utils.FeedExpenseHelper;
 import com.agriva.feeding.utils.FeedJsonSerializer;
 import com.agriva.feeding.utils.IngredientExcelParser;
 import com.agriva.finance.api.FinancePostingPort;
+import com.agriva.shared.currency.CurrencyConversionResult;
+import com.agriva.shared.currency.CurrencyConversionService;
 import com.agriva.shared.exception.BusinessException;
 import com.agriva.shared.exception.ResourceNotFoundException;
 import com.agriva.shared.models.dto.BatchStatusResponse;
 import com.agriva.shared.models.dto.BatchUploadResponse;
+import com.agriva.shared.models.enums.Currency;
 import com.agriva.shared.utils.BatchParsedRow;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -74,6 +77,13 @@ public class IngredientServiceImpl implements IngredientService {
     private final FeedJsonSerializer jsonSerializer;
     private final FinancePostingPort financePostingPort;
     private final FeedExpenseHelper feedExpenseHelper;
+    private final CurrencyConversionService currencyConversionService;
+
+    private Currency resolveDisplayCurrency(UUID userId, Currency displayCurrency) {
+        if (displayCurrency != null) return displayCurrency;
+        if (userId != null) return currencyConversionService.getPreferredCurrency(userId);
+        return Currency.XAF;
+    }
 
     @Override
     @Transactional
@@ -98,7 +108,8 @@ public class IngredientServiceImpl implements IngredientService {
                 saved.getId(), farmId, saved.getName(),
                 saved.getCrudeProteinPct(), userId);
 
-        return mapper.toResponse(saved, null);
+        Currency target = resolveDisplayCurrency(userId, null);
+        return mapper.toResponse(saved, null, target);
     }
 
     @Override
@@ -156,7 +167,7 @@ public class IngredientServiceImpl implements IngredientService {
         if (initialQuantity != null && initialQuantity.signum() > 0) {
             IngredientStockReplenishRequest rep = new IngredientStockReplenishRequest();
             rep.setQuantity(initialQuantity);
-            return replenishStock(ingredientId, rep, farmId, userId);
+            return replenishStock(ingredientId, rep, farmId, userId, null);
         }
 
         Ingredient ingredient = ingredientRepository.findByIdAndFarmIdLive(ingredientId, farmId)
@@ -164,15 +175,17 @@ public class IngredientServiceImpl implements IngredientService {
                         "Ingredient not found after creation/merge"));
         IngredientStock stock = stockRepository
                 .findByFarmIdAndIngredientId(farmId, ingredientId).orElse(null);
-        return mapper.toResponse(ingredient, stock);
+        Currency target = resolveDisplayCurrency(userId, null);
+        return mapper.toResponse(ingredient, stock, target);
     }
 
     @Override
     @Transactional(readOnly = true)
-    public Page<IngredientResponse> listIngredients(UUID farmId, Pageable pageable) {
+    public Page<IngredientResponse> listIngredients(UUID farmId, Pageable pageable, Currency displayCurrency) {
         Page<Ingredient> page = ingredientRepository.findByFarmIdLive(farmId, pageable);
+        Currency target = displayCurrency != null ? displayCurrency : Currency.XAF;
         if (page.isEmpty()) {
-            return page.map(i -> mapper.toResponse(i, null));
+            return page.map(i -> mapper.toResponse(i, null, target));
         }
 
         List<UUID> ids = page.map(Ingredient::getId).getContent();
@@ -181,7 +194,7 @@ public class IngredientServiceImpl implements IngredientService {
                 .stream()
                 .collect(Collectors.toMap(IngredientStock::getIngredientId, s -> s, (a, b) -> a));
 
-        return page.map(i -> mapper.toResponse(i, stockById.get(i.getId())));
+        return page.map(i -> mapper.toResponse(i, stockById.get(i.getId()), target));
     }
 
     @Override
@@ -194,17 +207,18 @@ public class IngredientServiceImpl implements IngredientService {
 
     @Override
     @Transactional(readOnly = true)
-    public IngredientResponse getIngredient(UUID id, UUID farmId) {
+    public IngredientResponse getIngredient(UUID id, UUID farmId, Currency displayCurrency) {
         Ingredient ingredient = loadIngredient(id, farmId);
         IngredientStock stock = stockRepository
                 .findByFarmIdAndIngredientId(farmId, id).orElse(null);
-        return mapper.toResponse(ingredient, stock);
+        Currency target = displayCurrency != null ? displayCurrency : Currency.XAF;
+        return mapper.toResponse(ingredient, stock, target);
     }
 
     @Override
     @Transactional
     public IngredientResponse updateIngredient(UUID id, IngredientRequest request,
-                                               UUID farmId, UUID userId) {
+                                               UUID farmId, UUID userId, Currency displayCurrency) {
         Ingredient ingredient = loadIngredient(id, farmId);
 
         if (!ingredient.getName().equalsIgnoreCase(request.getName().trim())
@@ -235,13 +249,14 @@ public class IngredientServiceImpl implements IngredientService {
                 .findByFarmIdAndIngredientId(farmId, id).orElse(null);
 
         log.info("Ingredient {} updated for farm {} (by={})", id, farmId, userId);
-        return mapper.toResponse(saved, stock);
+        Currency target = resolveDisplayCurrency(userId, displayCurrency);
+        return mapper.toResponse(saved, stock, target);
     }
 
     @Override
     @Transactional
     public IngredientResponse replenishStock(UUID id, IngredientStockReplenishRequest request,
-                                             UUID farmId, UUID userId) {
+                                             UUID farmId, UUID userId, Currency displayCurrency) {
         Ingredient ingredient = loadIngredient(id, farmId);
 
         if (request.getQuantity() == null
@@ -301,13 +316,14 @@ public class IngredientServiceImpl implements IngredientService {
         log.info("Replenished {} {} of ingredient {} for farm {} (new total {}, by={})",
                 request.getQuantity(), ingredient.getUnit(), id, farmId, newQty, userId);
 
-        return mapper.toResponse(ingredient, saved);
+        Currency target = resolveDisplayCurrency(userId, displayCurrency);
+        return mapper.toResponse(ingredient, saved, target);
     }
 
     @Override
     @Transactional
     public IngredientResponse adjustStock(UUID id, AdjustIngredientStockRequest request,
-                                          UUID farmId, UUID userId) {
+                                          UUID farmId, UUID userId, Currency displayCurrency) {
         Ingredient ingredient = loadIngredient(id, farmId);
 
         IngredientStock stock = stockRepository
@@ -363,13 +379,14 @@ public class IngredientServiceImpl implements IngredientService {
                 id, previous, target, ingredient.getUnit(),
                 farmId, request.getReason(), userId);
 
-        return mapper.toResponse(ingredient, saved);
+        Currency displayTarget = resolveDisplayCurrency(userId, displayCurrency);
+        return mapper.toResponse(ingredient, saved, displayTarget);
     }
 
     @Override
     @Transactional
     public IngredientResponse writeOffStock(UUID id, WriteOffIngredientStockRequest request,
-                                            UUID farmId, UUID userId) {
+                                            UUID farmId, UUID userId, Currency displayCurrency) {
         Ingredient ingredient = loadIngredient(id, farmId);
 
         IngredientStock stock = stockRepository
@@ -409,7 +426,8 @@ public class IngredientServiceImpl implements IngredientService {
                 id, previous, target, ingredient.getUnit(),
                 farmId, request.getReason(), userId);
 
-        return mapper.toResponse(ingredient, saved);
+        Currency displayTarget = resolveDisplayCurrency(userId, displayCurrency);
+        return mapper.toResponse(ingredient, saved, displayTarget);
     }
 
     @Override
@@ -538,23 +556,37 @@ public class IngredientServiceImpl implements IngredientService {
 
     @Override
     @Transactional(readOnly = true)
-    public IngredientStatsResponse getStats(UUID farmId) {
+    public IngredientStatsResponse getStats(UUID farmId, Currency displayCurrency) {
         long totalIngredients = ingredientRepository.countLiveByFarmId(farmId);
         BigDecimal totalStockKg = stockRepository
                 .sumQuantityByFarmIdAndUnit(farmId, IngredientUnit.KG);
         BigDecimal currentStockValue = stockRepository.sumStockValueByFarmId(farmId);
 
-        String currency = ingredientRepository.findDistinctCurrenciesByFarmIdLive(farmId)
+        String currencyCode = ingredientRepository.findDistinctCurrenciesByFarmIdLive(farmId)
                 .stream()
                 .findFirst()
                 .map(Enum::name)
                 .orElse(null);
 
+        Currency sourceCurrency = currencyCode != null
+                ? Currency.fromCode(currencyCode).orElse(Currency.XAF)
+                : Currency.XAF;
+        Currency target = displayCurrency != null ? displayCurrency : sourceCurrency;
+
+        BigDecimal stockValue = currentStockValue != null ? currentStockValue : BigDecimal.ZERO;
+        CurrencyConversionResult conv = currencyConversionService.convert(
+                stockValue, sourceCurrency, target);
+
         return IngredientStatsResponse.builder()
                 .totalIngredients(totalIngredients)
                 .totalStockKg(round(totalStockKg))
                 .currentStockValue(round(currentStockValue))
-                .currency(currency)
+                .currency(currencyCode)
+                .displayCurrency(target.name())
+                .convertedCurrentStockValue(conv.convertedAmount())
+                .exchangeRate(conv.exchangeRate())
+                .exchangeRateDate(conv.exchangeRateDate())
+                .conversionAvailable(conv.conversionAvailable())
                 .build();
     }
 

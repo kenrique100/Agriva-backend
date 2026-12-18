@@ -1,7 +1,9 @@
 package com.agriva.finance.model.dto.response;
 
 import com.agriva.shared.models.enums.Currency;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import lombok.AllArgsConstructor;
+import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
@@ -11,8 +13,10 @@ import java.time.LocalDateTime;
 import java.util.UUID;
 
 @Data
+@Builder
 @NoArgsConstructor
 @AllArgsConstructor
+@JsonInclude(JsonInclude.Include.NON_NULL)
 public class InvestmentResponse {
     private UUID id;
     private UUID farmId;
@@ -30,6 +34,13 @@ public class InvestmentResponse {
     private LocalDateTime updatedAt;
     private boolean active;
     private LocalDateTime activatedAt;
-    private BigDecimal spentAmount;
-    private BigDecimal remainingAmount;
+    private BigDecimal spent;
+    private BigDecimal remaining;
+    private String displayCurrency;
+    private BigDecimal convertedAmount;
+    private BigDecimal convertedSpent;
+    private BigDecimal convertedRemaining;
+    private BigDecimal exchangeRate;
+    private LocalDate exchangeRateDate;
+    private Boolean conversionAvailable;
 }

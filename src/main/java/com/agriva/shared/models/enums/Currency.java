@@ -4,13 +4,33 @@ import java.util.Locale;
 import java.util.Optional;
 
 public enum Currency {
-    USD, EUR, GBP, JPY, CAD, AUD, CHF, CNY, INR,
-    NGN, GHS, ZAR, XAF, XOF, KES, UGX, TZS, RWF;
+    USD,
+    EUR,
+    GBP,
+    JPY,
+    CAD,
+    AUD,
+    CHF,
+    CNY,
+    INR,
+    NGN,
+    GHS,
+    ZAR,
+    XAF,
+    XOF,
+    KES,
+    UGX,
+    TZS,
+    RWF;
 
     public static Optional<Currency> fromCode(String code) {
-        if (code == null) return Optional.empty();
+        if (code == null) {
+            return Optional.empty();
+        }
         String normalized = code.trim().toUpperCase(Locale.ROOT);
-        if (normalized.isEmpty()) return Optional.empty();
+        if (normalized.isEmpty()) {
+            return Optional.empty();
+        }
         try {
             return Optional.of(Currency.valueOf(normalized));
         } catch (IllegalArgumentException ex) {

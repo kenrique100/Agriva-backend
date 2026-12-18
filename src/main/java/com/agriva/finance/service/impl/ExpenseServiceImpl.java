@@ -21,6 +21,8 @@ import com.agriva.finance.utils.FinanceFarmValidator;
 import com.agriva.finance.utils.FinanceStatusParser;
 import com.agriva.finance.utils.InvestmentAssociationResolver;
 import com.agriva.identity.port.FinanceUserLookupPort;
+import com.agriva.shared.currency.CurrencyConversionResult;
+import com.agriva.shared.currency.CurrencyConversionService;
 import com.agriva.shared.exception.DuplicateExpenseException;
 import com.agriva.shared.exception.ExpenseNotFoundException;
 import com.agriva.shared.exception.InvestmentLimitExceededException;
@@ -28,6 +30,7 @@ import com.agriva.shared.exception.ResourceNotFoundException;
 import com.agriva.shared.models.dto.BatchStatusResponse;
 import com.agriva.shared.models.dto.BatchUploadResponse;
 import com.agriva.shared.models.dto.CursorPageResponse;
+import com.agriva.shared.models.enums.Currency;
 import com.agriva.shared.models.enums.StagedStatus;
 import com.agriva.shared.models.ref.UserRef;
 import com.agriva.shared.utils.BatchParsedRow;
@@ -71,6 +74,7 @@ public class ExpenseServiceImpl implements ExpenseService {
     private final InvestmentAssociationResolver investmentResolver;
     private final FinanceCsvExporter csvExporter;
     private final FinanceFarmValidator farmValidator;
+    private final CurrencyConversionService conversionService;
 
     @Override
     public ExpenseSubmissionAck submitExpense(ExpenseRequest request, UUID farmId, UUID userId, String email) {
@@ -161,6 +165,11 @@ public class ExpenseServiceImpl implements ExpenseService {
     @Override
     @Transactional
     public ExpenseResponse createDirect(ExpenseRequest request, UUID farmId, UUID userId) {
+        return createDirectInternal(request, farmId, userId, null);
+    }
+
+    @Transactional
+    public ExpenseResponse createDirectInternal(ExpenseRequest request, UUID farmId, UUID userId, Currency displayCurrency) {
         farmValidator.validateTransactionBelongsToFarm(request.getTransactionId(), farmId);
         farmValidator.validatePondBelongsToFarm(request.getPondId(), farmId);
         farmValidator.validateSourcePair(request.getSourceType(), request.getSourceId());
@@ -194,7 +203,8 @@ public class ExpenseServiceImpl implements ExpenseService {
         Expense saved = expenseRepo.save(expense);
         log.info("Expense {} created directly for farm {} (investment {})",
                 saved.getId(), farmId, investmentId);
-        return mapper.toResponse(saved, lookupUsers(List.of(saved)));
+        Currency target = displayCurrency != null ? displayCurrency : conversionService.getPreferredCurrency(userId);
+        return mapper.toResponse(saved, lookupUsers(List.of(saved)), target);
     }
 
     @Override
@@ -204,7 +214,8 @@ public class ExpenseServiceImpl implements ExpenseService {
             var existing = expenseRepo.findByFarmIdAndSourceTypeAndSourceIdAndDeletedAtIsNull(
                     farmId, request.getSourceType(), request.getSourceId());
             if (existing.isPresent()) {
-                return mapper.toResponse(existing.get(), lookupUsers(List.of(existing.get())));
+                Currency target = conversionService.getPreferredCurrency(userId);
+                return mapper.toResponse(existing.get(), lookupUsers(List.of(existing.get())), target);
             }
         }
         try {
@@ -212,38 +223,43 @@ public class ExpenseServiceImpl implements ExpenseService {
         } catch (org.springframework.dao.DataIntegrityViolationException e) {
             return expenseRepo.findByFarmIdAndSourceTypeAndSourceIdAndDeletedAtIsNull(
                             farmId, request.getSourceType(), request.getSourceId())
-                    .map(existing -> mapper.toResponse(existing, lookupUsers(List.of(existing))))
+                    .map(existing -> mapper.toResponse(existing,
+                            lookupUsers(List.of(existing)),
+                            conversionService.getPreferredCurrency(userId)))
                     .orElseThrow(() -> e);
         }
     }
 
     @Override
     @Transactional(readOnly = true)
-    public Page<ExpenseResponse> listExpenses(UUID farmId, Pageable pageable) {
+    public Page<ExpenseResponse> listExpenses(UUID farmId, Pageable pageable, Currency displayCurrency) {
         Page<Expense> page = expenseRepo.findByFarmIdLive(farmId, pageable);
         Map<UUID, UserRef> users = lookupUsers(page.getContent());
-        return page.map(e -> mapper.toResponse(e, users));
+        Currency target = displayCurrency != null ? displayCurrency : Currency.XAF;
+        return page.map(e -> mapper.toResponse(e, users, target));
     }
 
     @Override
     @Transactional(readOnly = true)
-    public Page<ExpenseResponse> listExpensesFiltered(UUID farmId, UUID pondId, String sourceType, Pageable pageable) {
+    public Page<ExpenseResponse> listExpensesFiltered(UUID farmId, UUID pondId, String sourceType, Pageable pageable, Currency displayCurrency) {
         Page<Expense> page = expenseRepo.findFilteredLive(farmId, pondId, sourceType, pageable);
         Map<UUID, UserRef> users = lookupUsers(page.getContent());
-        return page.map(e -> mapper.toResponse(e, users));
+        Currency target = displayCurrency != null ? displayCurrency : Currency.XAF;
+        return page.map(e -> mapper.toResponse(e, users, target));
     }
 
     @Override
     @Transactional(readOnly = true)
-    public ExpenseResponse getExpense(UUID id, UUID farmId) {
+    public ExpenseResponse getExpense(UUID id, UUID farmId, Currency displayCurrency) {
         Expense expense = expenseRepo.findByIdAndFarmIdLive(id, farmId)
                 .orElseThrow(() -> new ExpenseNotFoundException("Expense not found with ID: " + id));
-        return mapper.toResponse(expense, lookupUsers(List.of(expense)));
+        Currency target = displayCurrency != null ? displayCurrency : Currency.XAF;
+        return mapper.toResponse(expense, lookupUsers(List.of(expense)), target);
     }
 
     @Override
     @Transactional
-    public ExpenseResponse updateExpense(UUID id, ExpenseRequest request, UUID farmId) {
+    public ExpenseResponse updateExpense(UUID id, ExpenseRequest request, UUID farmId, Currency displayCurrency) {
         Expense expense = expenseRepo.findByIdAndFarmIdLive(id, farmId)
                 .orElseThrow(() -> new ExpenseNotFoundException("Expense not found with ID: " + id));
 
@@ -289,7 +305,8 @@ public class ExpenseServiceImpl implements ExpenseService {
 
         Expense saved = expenseRepo.save(expense);
         log.info("Expense {} updated for farm {}", id, farmId);
-        return mapper.toResponse(saved, lookupUsers(List.of(saved)));
+        Currency target = displayCurrency != null ? displayCurrency : Currency.XAF;
+        return mapper.toResponse(saved, lookupUsers(List.of(saved)), target);
     }
 
     @Override
@@ -325,7 +342,7 @@ public class ExpenseServiceImpl implements ExpenseService {
     @Override
     @Transactional(readOnly = true)
     public CursorPageResponse<ExpenseResponse> listExpensesByCursorFiltered(
-            UUID farmId, UUID pondId, String sourceType, String cursor, int size) {
+            UUID farmId, UUID pondId, String sourceType, String cursor, int size, Currency displayCurrency) {
         int cappedSize = Math.clamp(size, 1, 10);
         Pageable limit = PageRequest.of(0, cappedSize + 1);
 
@@ -342,7 +359,8 @@ public class ExpenseServiceImpl implements ExpenseService {
         boolean hasNext = rows.size() > cappedSize;
         List<Expense> page = hasNext ? rows.subList(0, cappedSize) : rows;
         Map<UUID, UserRef> users = lookupUsers(page);
-        List<ExpenseResponse> dtos = page.stream().map(e -> mapper.toResponse(e, users)).toList();
+        Currency target = displayCurrency != null ? displayCurrency : Currency.XAF;
+        List<ExpenseResponse> dtos = page.stream().map(e -> mapper.toResponse(e, users, target)).toList();
         String nextCursor = hasNext
                 ? CursorCodec.encode(page.get(page.size() - 1).getExpenseDate(),
                 page.get(page.size() - 1).getId())
@@ -353,23 +371,41 @@ public class ExpenseServiceImpl implements ExpenseService {
 
     @Override
     @Transactional(readOnly = true)
-    public ExpenseStatsResponse getStats(UUID farmId) {
+    public ExpenseStatsResponse getStats(UUID farmId, Currency displayCurrency) {
         BigDecimal paid = expenseRepo.sumAmountPaidByFarmId(farmId);
         BigDecimal expected = expenseRepo.sumExpectedAmountByFarmId(farmId);
         BigDecimal due = expenseRepo.sumDueBalanceByFarmId(farmId);
         long records = expenseRepo.countByFarmId(farmId);
-        return new ExpenseStatsResponse(
-                paid != null ? paid : BigDecimal.ZERO,
-                expected != null ? expected : BigDecimal.ZERO,
-                due != null ? due : BigDecimal.ZERO,
-                records);
+
+        Currency target = displayCurrency != null ? displayCurrency : Currency.XAF;
+        BigDecimal paidVal = paid != null ? paid : BigDecimal.ZERO;
+        BigDecimal expectedVal = expected != null ? expected : BigDecimal.ZERO;
+        BigDecimal dueVal = due != null ? due : BigDecimal.ZERO;
+        CurrencyConversionResult paidConv = conversionService.convert(paidVal, Currency.XAF, target);
+        CurrencyConversionResult expectedConv = conversionService.convert(expectedVal, Currency.XAF, target);
+        CurrencyConversionResult dueConv = conversionService.convert(dueVal, Currency.XAF, target);
+
+        return ExpenseStatsResponse.builder()
+                .totalAmountPaid(paidVal)
+                .totalExpectedAmount(expectedVal)
+                .totalDueBalance(dueVal)
+                .totalRecords(records)
+                .displayCurrency(target.name())
+                .convertedTotalAmountPaid(paidConv.convertedAmount())
+                .convertedTotalExpectedAmount(expectedConv.convertedAmount())
+                .convertedTotalDueBalance(dueConv.convertedAmount())
+                .conversionAvailable(Boolean.TRUE.equals(paidConv.conversionAvailable())
+                        && Boolean.TRUE.equals(expectedConv.conversionAvailable())
+                        && Boolean.TRUE.equals(dueConv.conversionAvailable()))
+                .build();
     }
 
     @Override
     @Transactional(readOnly = true)
-    public void exportToCsv(UUID farmId, PrintWriter writer) {
+    public void exportToCsv(UUID farmId, PrintWriter writer, Currency displayCurrency) {
         List<Expense> expenses = expenseRepo.findAllLiveByFarmId(farmId);
-        writer.println("ID,Date,Reason,Category,Amount Paid,Expected Amount,Due Balance,Currency,Qty Purchased,Pond ID,Created By,Receipt URL");
+        Currency target = displayCurrency != null ? displayCurrency : Currency.XAF;
+        writer.println("ID,Date,Reason,Category,Amount Paid,Expected Amount,Due Balance,Currency,Display Currency,Converted Amount Paid,Converted Expected Amount,Converted Due Balance,Qty Purchased,Pond ID,Created By,Receipt URL");
 
         Map<UUID, UserRef> users = lookupUsers(expenses);
         for (Expense e : expenses) {
@@ -378,11 +414,16 @@ public class ExpenseServiceImpl implements ExpenseService {
                 UserRef ref = users.get(e.getCreatedByUserId());
                 createdBy = ref != null ? ref.username() : "deleted-user";
             }
-            writer.printf("%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s%n",
+            CurrencyConversionResult paidConv = conversionService.convert(e.getAmountPaid(), e.getCurrency(), target);
+            CurrencyConversionResult expConv = conversionService.convert(e.getExpectedAmount(), e.getCurrency(), target);
+            CurrencyConversionResult dueConv = conversionService.convert(e.getDueBalance(), e.getCurrency(), target);
+            writer.printf("%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s%n",
                     e.getId(), e.getExpenseDate(),
                     csvExporter.escape(e.getReason()), e.getCategory(),
                     e.getAmountPaid(), e.getExpectedAmount(), e.getDueBalance(),
-                    e.getCurrency(), e.getQtyPurchased(),
+                    e.getCurrency(), target.name(),
+                    paidConv.convertedAmount(), expConv.convertedAmount(), dueConv.convertedAmount(),
+                    e.getQtyPurchased(),
                     e.getPondId() == null ? "" : e.getPondId(),
                     csvExporter.escape(createdBy), csvExporter.escape(e.getReceipt()));
         }

@@ -21,6 +21,7 @@ import com.agriva.identity.repository.AuthRepository;
 import com.agriva.identity.service.AuthService;
 import com.agriva.personnel.models.enums.Gender;
 import com.agriva.shared.exception.BusinessException;
+import com.agriva.shared.models.enums.Currency;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -157,6 +158,51 @@ class FeedIngredientCRUDIT {
         assertThat(templateLineRepo.findByTemplateId(template.getId())).hasSize(15);
     }
 
+    // ---------- Currency conversion tests ----------
+
+    @Test
+    void getIngredient_inDisplayCurrency_keepsOriginalCostAndCurrency() {
+        IngredientResponse created = ingredientService.createIngredient(
+                ingredientReq("Maize", IngredientUnit.KG, "Local supplier", "500.00"),
+                farmId, userId);
+
+        IngredientResponse inUsd = ingredientService.getIngredient(
+                created.getId(), farmId, Currency.USD);
+
+        assertThat(inUsd.getCostPerUnit()).isEqualByComparingTo("500.00");
+        assertThat(inUsd.getCurrency()).isEqualTo(Currency.XAF);
+        assertThat(inUsd.getDisplayCurrency()).isEqualTo(Currency.USD);
+
+        var persisted = ingredientRepo.findById(created.getId()).orElseThrow();
+        assertThat(persisted.getCostPerUnit()).isEqualByComparingTo("500.00");
+        assertThat(persisted.getCurrency()).isEqualTo(Currency.XAF);
+    }
+
+    @Test
+    void listIngredients_inDisplayCurrency_keepsOriginals() {
+        ingredientService.createIngredient(
+                ingredientReq("Maize", IngredientUnit.KG, null, "500.00"), farmId, userId);
+        ingredientService.createIngredient(
+                ingredientReq("Soya", IngredientUnit.KG, null, "750.00"), farmId, userId);
+
+        var page = ingredientService.listIngredients(
+                farmId, PageRequest.of(0, 20), Currency.USD);
+
+        assertThat(page.getTotalElements()).isEqualTo(2);
+        assertThat(page.getContent()).allSatisfy(i -> {
+            assertThat(i.getDisplayCurrency()).isEqualTo(Currency.USD);
+            assertThat(i.getCurrency()).isEqualTo(Currency.XAF);
+        });
+
+        IngredientResponse maize = page.getContent().stream()
+                .filter(i -> "Maize".equals(i.getName())).findFirst().orElseThrow();
+        assertThat(maize.getCostPerUnit()).isEqualByComparingTo("500.00");
+
+        var persistedMaize = ingredientRepo.findById(maize.getId()).orElseThrow();
+        assertThat(persistedMaize.getCostPerUnit()).isEqualByComparingTo("500.00");
+        assertThat(persistedMaize.getCurrency()).isEqualTo(Currency.XAF);
+    }
+
     private IngredientRequest ingredientReq(String name, IngredientUnit unit,
                                             String supplier, String cost) {
         IngredientRequest r = new IngredientRequest();
@@ -164,6 +210,7 @@ class FeedIngredientCRUDIT {
         r.setUnit(unit);
         r.setSupplier(supplier);
         if (cost != null) r.setCostPerUnit(new BigDecimal(cost));
+        r.setCurrency(Currency.XAF);
         return r;
     }
 }

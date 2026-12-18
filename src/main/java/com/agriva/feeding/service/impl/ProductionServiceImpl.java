@@ -17,10 +17,12 @@ import com.agriva.feeding.service.FeedStoreService;
 import com.agriva.feeding.service.FormulationService;
 import com.agriva.feeding.service.IngredientStockLotService;
 import com.agriva.feeding.service.ProductionService;
+import com.agriva.shared.currency.CurrencyConversionService;
 import com.agriva.shared.exception.BusinessException;
 import com.agriva.shared.exception.IdempotencyKeyCollisionException;
 import com.agriva.shared.exception.InsufficientIngredientQuantityException;
 import com.agriva.shared.exception.ResourceNotFoundException;
+import com.agriva.shared.models.enums.Currency;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -61,6 +63,13 @@ public class ProductionServiceImpl implements ProductionService {
     private final FeedBatchMapper feedBatchMapper;
     private final FormulationMapper formulationMapper;
     private final FeedingProperties feedingProperties;
+    private final CurrencyConversionService currencyConversionService;
+
+    private Currency resolveDisplayCurrency(UUID userId, Currency displayCurrency) {
+        if (displayCurrency != null) return displayCurrency;
+        if (userId != null) return currencyConversionService.getPreferredCurrency(userId);
+        return Currency.XAF;
+    }
 
     @Override
     @Transactional
@@ -203,7 +212,8 @@ public class ProductionServiceImpl implements ProductionService {
                 producedKg, formulation.getId(), req.getForecastId(),
                 lot.getId(), lot.getLotCode(), newBalance);
 
-        return feedBatchMapper.toResponse(lot);
+        Currency target = resolveDisplayCurrency(userId, null);
+        return feedBatchMapper.toResponse(lot, target);
     }
 
     @Override
@@ -233,7 +243,6 @@ public class ProductionServiceImpl implements ProductionService {
         BigDecimal producedKg = request.getProducedKg() != null && request.getProducedKg().signum() > 0
                 ? request.getProducedKg() : formulatedTotal;
 
-        // Build CUSTOM formulation from AI lines
         FormulationRequest formReq = new FormulationRequest();
         formReq.setName(request.getFormulationName() != null && !request.getFormulationName().isBlank()
                 ? request.getFormulationName().trim()
@@ -285,6 +294,7 @@ public class ProductionServiceImpl implements ProductionService {
     }
 
     private ProduceFeedFromAiForecastResponse replayAi(FeedBatch batch, UUID farmId) {
+        Currency target = resolveDisplayCurrency(batch.getCreatedByUserId(), null);
         Formulation formulation = formulationRepository
                 .findByIdAndFarmIdLive(batch.getFormulationId(), farmId)
                 .orElseThrow(() -> new IllegalStateException(
@@ -292,8 +302,8 @@ public class ProductionServiceImpl implements ProductionService {
         List<FormulationLine> lines = formulationLineRepository
                 .findByFormulationIdOrderByPercentageDesc(formulation.getId());
         return ProduceFeedFromAiForecastResponse.builder()
-                .formulation(formulationMapper.toResponse(formulation, lines))
-                .feedBatch(feedBatchMapper.toResponse(batch))
+                .formulation(formulationMapper.toResponse(formulation, lines, target))
+                .feedBatch(feedBatchMapper.toResponse(batch, target))
                 .replayed(true)
                 .build();
     }
@@ -306,8 +316,10 @@ public class ProductionServiceImpl implements ProductionService {
 
     @Override
     @Transactional(readOnly = true)
-    public Page<FeedBatchResponse> listBatches(UUID farmId, Pageable pageable) {
-        return feedBatchRepository.findByFarmId(farmId, pageable).map(feedBatchMapper::toResponse);
+    public Page<FeedBatchResponse> listBatches(UUID farmId, Pageable pageable, Currency displayCurrency) {
+        Currency target = displayCurrency != null ? displayCurrency : Currency.XAF;
+        return feedBatchRepository.findByFarmId(farmId, pageable)
+                .map(b -> feedBatchMapper.toResponse(b, target));
     }
 
     @Override
@@ -423,6 +435,7 @@ public class ProductionServiceImpl implements ProductionService {
     }
 
     private ProduceFeedFromForecastResponse replay(FeedBatch batch, UUID farmId) {
+        Currency target = resolveDisplayCurrency(batch.getCreatedByUserId(), null);
         Formulation formulation = formulationRepository
                 .findByIdAndFarmIdLive(batch.getFormulationId(), farmId)
                 .orElseThrow(() -> new IllegalStateException(
@@ -434,8 +447,8 @@ public class ProductionServiceImpl implements ProductionService {
                 .findByFormulationIdOrderByPercentageDesc(formulation.getId());
 
         return ProduceFeedFromForecastResponse.builder()
-                .formulation(formulationMapper.toResponse(formulation, lines))
-                .feedBatch(feedBatchMapper.toResponse(batch))
+                .formulation(formulationMapper.toResponse(formulation, lines, target))
+                .feedBatch(feedBatchMapper.toResponse(batch, target))
                 .replayed(true)
                 .build();
     }

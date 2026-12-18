@@ -3,6 +3,7 @@ package com.agriva.dashboard.repository;
 import com.agriva.finance.repository.ExpenseRepository;
 import com.agriva.finance.repository.IncomeRepository;
 import com.agriva.finance.repository.InvestmentRepository;
+import com.agriva.shared.models.enums.Currency;
 import jakarta.persistence.EntityManager;
 import org.springframework.stereotype.Repository;
 
@@ -10,6 +11,7 @@ import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -39,9 +41,9 @@ public class DashboardQueryRepositoryImpl implements DashboardQueryRepository {
                 incomeRepo.countByFarmId(farmId),
                 expenseRepo.countByFarmId(farmId),
                 investmentRepo.countByFarmId(farmId),
-                sumSingleCurrencyOrNull(incomeRepo.sumAmountGroupedByCurrency(farmId)),
-                sumSingleCurrencyOrNull(expenseRepo.sumAmountGroupedByCurrency(farmId)),
-                sumSingleCurrencyOrNull(investmentRepo.sumAmountGroupedByCurrency(farmId))
+                toCurrencyMap(incomeRepo.sumAmountGroupedByCurrency(farmId)),
+                toCurrencyMap(expenseRepo.sumAmountGroupedByCurrency(farmId)),
+                toCurrencyMap(investmentRepo.sumAmountGroupedByCurrency(farmId))
         );
     }
 
@@ -51,16 +53,14 @@ public class DashboardQueryRepositoryImpl implements DashboardQueryRepository {
                 incomeRepo.countByFarmIdAndCreatedByUserId(farmId, userId),
                 expenseRepo.countByFarmIdAndCreatedByUserId(farmId, userId),
                 investmentRepo.countByFarmIdAndCreatedByUserId(farmId, userId),
-                sumSingleCurrencyOrNull(incomeRepo.sumAmountGroupedByCurrencyAndCreatedByUserId(farmId, userId)),
-                sumSingleCurrencyOrNull(expenseRepo.sumAmountGroupedByCurrencyAndCreatedByUserId(farmId, userId)),
-                sumSingleCurrencyOrNull(investmentRepo.sumAmountGroupedByCurrencyAndCreatedByUserId(farmId, userId))
+                toCurrencyMap(incomeRepo.sumAmountGroupedByCurrencyAndCreatedByUserId(farmId, userId)),
+                toCurrencyMap(expenseRepo.sumAmountGroupedByCurrencyAndCreatedByUserId(farmId, userId)),
+                toCurrencyMap(investmentRepo.sumAmountGroupedByCurrencyAndCreatedByUserId(farmId, userId))
         );
     }
 
     @Override
     public Map<UUID, Totals> totalsByUserForFarm(UUID farmId) {
-        // Three grouped queries (one per entity) instead of 6 per user.
-        // Shape: [created_by_user_id, currency, count(*), sum(amount)].
         Map<UUID, List<Object[]>> incomeByUser = groupByUser(aggregateByUser(
                 "SELECT created_by_user_id, currency, COUNT(*), SUM(amount_received) " +
                         "FROM income " +
@@ -96,9 +96,9 @@ public class DashboardQueryRepositoryImpl implements DashboardQueryRepository {
                     sumCounts(incomeByUser.get(userId)),
                     sumCounts(expenseByUser.get(userId)),
                     sumCounts(investmentByUser.get(userId)),
-                    sumSingleCurrencyOrNullGrouped(incomeByUser.get(userId)),
-                    sumSingleCurrencyOrNullGrouped(expenseByUser.get(userId)),
-                    sumSingleCurrencyOrNullGrouped(investmentByUser.get(userId))
+                    toCurrencyMapFromGrouped(incomeByUser.get(userId)),
+                    toCurrencyMapFromGrouped(expenseByUser.get(userId)),
+                    toCurrencyMapFromGrouped(investmentByUser.get(userId))
             ));
         }
         return result;
@@ -119,7 +119,6 @@ public class DashboardQueryRepositoryImpl implements DashboardQueryRepository {
             String currency = row[1] == null ? null : row[1].toString();
             Object count = row[2];
             Object sum = row[3];
-            // Re-shape to [currency, count, sum] for the same downstream helpers.
             byUser.computeIfAbsent(userId, k -> new ArrayList<>())
                     .add(new Object[]{currency, count, sum});
         }
@@ -136,30 +135,36 @@ public class DashboardQueryRepositoryImpl implements DashboardQueryRepository {
         return total;
     }
 
-    private static BigDecimal sumSingleCurrencyOrNullGrouped(List<Object[]> rows) {
-        if (rows == null || rows.isEmpty()) return BigDecimal.ZERO;
-        if (rows.size() > 1) return null;                // multiple currencies
-        Object v = rows.get(0)[2];
-        return toBigDecimal(v);
+    private Map<Currency, BigDecimal> toCurrencyMap(List<Object[]> rows) {
+        Map<Currency, BigDecimal> out = new LinkedHashMap<>();
+        if (rows == null) return out;
+        for (Object[] row : rows) {
+            if (row[0] == null) continue;
+            Currency currency = Currency.fromCode(row[0].toString()).orElse(null);
+            if (currency == null) continue;
+            out.merge(currency, toBigDecimal(row[1]), BigDecimal::add);
+        }
+        return out;
     }
 
-    /** Kept from the original implementation for farm/user totals. */
-    private BigDecimal sumSingleCurrencyOrNull(List<Object[]> sumsByCurrency) {
-        if (sumsByCurrency == null || sumsByCurrency.isEmpty()) {
-            return BigDecimal.ZERO;
+    private Map<Currency, BigDecimal> toCurrencyMapFromGrouped(List<Object[]> rows) {
+        Map<Currency, BigDecimal> out = new LinkedHashMap<>();
+        if (rows == null) return out;
+        for (Object[] row : rows) {
+            if (row[0] == null) continue;
+            Currency currency = Currency.fromCode(row[0].toString()).orElse(null);
+            if (currency == null) continue;
+            out.merge(currency, toBigDecimal(row[2]), BigDecimal::add);
         }
-        if (sumsByCurrency.size() > 1) {
-            return null;
-        }
-        Object sumResult = sumsByCurrency.get(0)[1];
-        return toBigDecimal(sumResult);
+        return out;
     }
 
     private static BigDecimal toBigDecimal(Object v) {
-        if (v == null) return BigDecimal.ZERO;
-        if (v instanceof BigDecimal bd) return bd;
-        if (v instanceof Number n) return new BigDecimal(n.toString());
-        return BigDecimal.ZERO;
+        return switch (v) {
+            case BigDecimal bd -> bd;
+            case Number n -> new BigDecimal(n.toString());
+            case null, default -> BigDecimal.ZERO;
+        };
     }
 
     private static UUID toUuid(Object v) {

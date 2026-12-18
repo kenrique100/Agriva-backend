@@ -3,7 +3,9 @@ package com.agriva.feeding.controller;
 import com.agriva.feeding.model.dto.request.ProductionRequest;
 import com.agriva.feeding.model.dto.response.FeedBatchResponse;
 import com.agriva.feeding.service.ProductionService;
+import com.agriva.shared.currency.DisplayCurrencyResolver;
 import com.agriva.shared.models.dto.PageResponse;
+import com.agriva.shared.models.enums.Currency;
 import com.agriva.shared.security.AuthenticatedUser;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -24,6 +26,7 @@ import org.springframework.web.bind.annotation.*;
 public class ProductionController {
 
     private final ProductionService productionService;
+    private final DisplayCurrencyResolver displayCurrencyResolver;
 
     @PostMapping("/productions")
     @PreAuthorize("hasAnyRole('MASTER','ADMIN')")
@@ -37,11 +40,14 @@ public class ProductionController {
     @GetMapping("/productions")
     public ResponseEntity<PageResponse<FeedBatchResponse>> list(
             @AuthenticationPrincipal AuthenticatedUser u,
+            @RequestParam(required = false) String displayCurrency,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size) {
+        Currency target = displayCurrencyResolver.resolve(u.userId(), displayCurrency);
         return ResponseEntity.ok(PageResponse.of(productionService.listBatches(
                 u.farmId(),
                 PageRequest.of(page, Math.min(size, 100),
-                        Sort.by(Sort.Direction.DESC, "productionDate", "createdAt")))));
+                        Sort.by(Sort.Direction.DESC, "productionDate", "createdAt")),
+                target)));
     }
 }

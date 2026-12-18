@@ -76,6 +76,8 @@ class SalaryPaymentIT {
     UUID masterUserId;
     UUID personnelId;
 
+    private static final Currency DISPLAY = Currency.XAF;
+
     @BeforeEach
     void setUp() {
         salaryRepository.deleteAll();
@@ -149,7 +151,7 @@ class SalaryPaymentIT {
         req.setAmount(new BigDecimal("50000"));
         req.setPaymentDate(LocalDate.now());
 
-        assertThatThrownBy(() -> salaryService.create(req, farmId, masterUserId))
+        assertThatThrownBy(() -> salaryService.create(req, farmId, masterUserId, DISPLAY))
                 .isInstanceOf(NoActiveInvestmentException.class)
                 .hasMessageContaining("active investment");
     }
@@ -163,7 +165,7 @@ class SalaryPaymentIT {
         req.setAmount(new BigDecimal("50000"));
         req.setPaymentDate(LocalDate.now());
 
-        assertThatThrownBy(() -> salaryService.create(req, farmId, masterUserId))
+        assertThatThrownBy(() -> salaryService.create(req, farmId, masterUserId, DISPLAY))
                 .isInstanceOf(InvestmentLimitExceededException.class);
 
         assertThat(salaryRepository.count()).isZero();
@@ -185,7 +187,7 @@ class SalaryPaymentIT {
         third.setAmount(new BigDecimal("25000"));
         third.setPaymentDate(LocalDate.now());
 
-        assertThatThrownBy(() -> salaryService.create(third, farmId, masterUserId))
+        assertThatThrownBy(() -> salaryService.create(third, farmId, masterUserId, DISPLAY))
                 .isInstanceOf(InvestmentLimitExceededException.class);
     }
 
@@ -194,7 +196,7 @@ class SalaryPaymentIT {
         activateInvestment(new BigDecimal("100000"), Currency.XAF);
         SalaryPaymentResponse salary = paySalary(new BigDecimal("50000"));
 
-        SalaryReceiptResponse receipt = salaryService.getReceipt(salary.getId(), farmId);
+        SalaryReceiptResponse receipt = salaryService.getReceipt(salary.getId(), farmId, DISPLAY);
         assertThat(receipt.getPersonnelName()).isEqualTo("Payee Person");
         assertThat(receipt.getAmount()).isEqualByComparingTo("50000");
         assertThat(receipt.getReceiptNumber()).startsWith("RCPT-");
@@ -206,9 +208,26 @@ class SalaryPaymentIT {
         activateInvestment(new BigDecimal("100000"), Currency.XAF);
         SalaryPaymentResponse salary = paySalary(new BigDecimal("50000"));
 
-        byte[] pdf = salaryService.getReceiptPdf(salary.getId(), farmId);
+        byte[] pdf = salaryService.getReceiptPdf(salary.getId(), farmId, DISPLAY);
         assertThat(pdf).isNotEmpty();
         assertThat(new String(pdf, 0, 5)).isEqualTo("%PDF-");
+    }
+
+    @Test
+    void changingDisplayCurrency_keepsOriginalAmountAndCurrencyIntact() {
+        activateInvestment(new BigDecimal("100000"), Currency.XAF);
+        SalaryPaymentResponse created = paySalary(new BigDecimal("50000"));
+
+        // Read back in a different display currency — original persisted row must be untouched.
+        SalaryPaymentResponse inUsd = salaryService.get(created.getId(), farmId, Currency.USD);
+
+        assertThat(inUsd.getAmount()).isEqualByComparingTo("50000");
+        assertThat(inUsd.getCurrency()).isEqualTo(Currency.XAF);
+        assertThat(inUsd.getDisplayCurrency()).isEqualTo(Currency.USD);
+
+        var persisted = salaryRepository.findById(created.getId()).orElseThrow();
+        assertThat(persisted.getAmount()).isEqualByComparingTo("50000");
+        assertThat(persisted.getCurrency()).isEqualTo(Currency.XAF);
     }
 
     private InvestmentResponse activateInvestment(BigDecimal amount, Currency currency) {
@@ -226,6 +245,6 @@ class SalaryPaymentIT {
         req.setPersonnelId(personnelId);
         req.setAmount(amount);
         req.setPaymentDate(LocalDate.now());
-        return salaryService.create(req, farmId, masterUserId);
+        return salaryService.create(req, farmId, masterUserId, DISPLAY);
     }
 }
