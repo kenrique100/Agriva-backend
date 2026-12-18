@@ -28,5 +28,8 @@ public class UpdateUserRequest {
     private String state;
     private String country;
     private String postalCode;
+
+    @Size(min = 3, max = 3, message = "Preferred currency must be a 3-letter ISO code")
+    @Pattern(regexp = "^[A-Za-z]{3}$", message = "Preferred currency must be a 3-letter ISO code")
     private String preferredCurrency;
 }
