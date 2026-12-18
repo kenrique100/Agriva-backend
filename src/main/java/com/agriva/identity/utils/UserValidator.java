@@ -4,11 +4,13 @@ import com.agriva.identity.models.dto.request.UpdateUserRequest;
 import com.agriva.identity.models.entity.User;
 import com.agriva.identity.repository.AuthRepository;
 import com.agriva.shared.exception.BusinessException;
+import com.agriva.shared.models.enums.Currency;
 import com.agriva.shared.security.RoleConstants;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
 import java.time.LocalDate;
+import java.util.Locale;
 import java.util.UUID;
 
 @Component
@@ -59,6 +61,17 @@ public class UserValidator {
         }
     }
 
+    public String validateAndNormalizePreferredCurrency(String raw) {
+        if (raw == null) {
+            throw new BusinessException("Preferred currency is required");
+        }
+        String normalized = raw.trim().toUpperCase(Locale.ROOT);
+        if (normalized.isEmpty() || !Currency.isSupported(normalized)) {
+            throw new BusinessException("Unsupported preferred currency: " + raw);
+        }
+        return normalized;
+    }
+
     public void applyProfileUpdates(User user, UpdateUserRequest request, UUID currentUserId) {
         if (request.getEmail() != null && !request.getEmail().equals(user.getEmail())) {
             validateEmailUniqueness(request.getEmail(), currentUserId);
@@ -79,7 +92,10 @@ public class UserValidator {
         if (request.getState() != null) user.setState(request.getState());
         if (request.getCountry() != null) user.setCountry(request.getCountry());
         if (request.getPostalCode() != null) user.setPostalCode(request.getPostalCode());
-        if (request.getPreferredCurrency() != null) user.setPreferredCurrency(request.getPreferredCurrency());
+        if (request.getPreferredCurrency() != null) {
+            user.setPreferredCurrency(
+                    validateAndNormalizePreferredCurrency(request.getPreferredCurrency()));
+        }
     }
 
     public void applyRoleChange(User user, String newRole, String requesterRole) {

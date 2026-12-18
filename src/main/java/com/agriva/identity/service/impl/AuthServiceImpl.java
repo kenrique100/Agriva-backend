@@ -21,6 +21,7 @@ import com.agriva.shared.exception.BusinessException;
 import com.agriva.shared.exception.InvalidCredentialsException;
 import com.agriva.shared.exception.InvalidTokenException;
 import com.agriva.shared.exception.RateLimitExceededException;
+import com.agriva.shared.models.enums.Currency;
 import com.agriva.shared.security.AuthenticatedUser;
 import com.agriva.shared.security.JwtUtil;
 import com.agriva.shared.security.LoginAttemptTracker;
@@ -70,6 +71,12 @@ public class AuthServiceImpl implements AuthService {
     @Value("${agriva.security.password-reset.ttl-seconds:900}")
     private long resetTokenTtlSeconds;
 
+    private static String normalizeCurrencyForResponse(String stored) {
+        if (stored == null) return null;
+        String normalized = Currency.normalize(stored);
+        return normalized != null ? normalized : stored;
+    }
+
     @Override
     public AuthResponse login(LoginRequest request) {
         String identity = request.getEmailOrUsername().toLowerCase(Locale.ROOT).trim();
@@ -109,7 +116,8 @@ public class AuthServiceImpl implements AuthService {
         return new AuthResponse(
                 user.getId(), accessToken, refreshToken, jwtUtil.getAccessTtlSeconds(),
                 user.getEmail(), user.getUsername(), user.getRole(),
-                user.getFarmId(), farmName, user.getPreferredCurrency());
+                user.getFarmId(), farmName,
+                normalizeCurrencyForResponse(user.getPreferredCurrency()));
     }
 
     @Override
@@ -128,16 +136,30 @@ public class AuthServiceImpl implements AuthService {
         return new AuthResponse(
                 user.getId(), newAccess, newRefresh, jwtUtil.getAccessTtlSeconds(),
                 user.getEmail(), user.getUsername(), user.getRole(),
-                user.getFarmId(), farmName, user.getPreferredCurrency());
+                user.getFarmId(), farmName,
+                normalizeCurrencyForResponse(user.getPreferredCurrency()));
     }
 
     @Override
+    @Transactional(readOnly = true)
     public AuthenticatedUserInfo whoAmI() {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
         if (auth == null || !(auth.getPrincipal() instanceof AuthenticatedUser u)) {
             throw new InvalidCredentialsException("Not authenticated");
         }
-        return new AuthenticatedUserInfo(u.userId(), u.farmId(), u.email(), u.username(), u.role());
+
+        // DB is the source of truth for mutable preferences like preferredCurrency.
+        User user = authRepository.findByIdLive(u.userId())
+                .orElseThrow(() -> new InvalidCredentialsException(
+                        "Authenticated user no longer exists"));
+
+        return new AuthenticatedUserInfo(
+                user.getId(),
+                user.getFarmId(),
+                user.getEmail(),
+                user.getUsername(),
+                user.getRole(),
+                normalizeCurrencyForResponse(user.getPreferredCurrency()));
     }
 
     @Override
@@ -168,6 +190,11 @@ public class AuthServiceImpl implements AuthService {
         userValidator.validateUsernameNotExists(username);
         userValidator.validateMinimumAge(request.getDateOfBirth(), 18, "Master user");
 
+        // Omitted currency defaults to XAF; supplied invalid currency is rejected.
+        String preferredCurrency = request.getCurrency() == null
+                ? "XAF"
+                : userValidator.validateAndNormalizePreferredCurrency(request.getCurrency());
+
         try {
             UUID farmId = farmPort.createFarmForMaster(request.getFarmName());
 
@@ -185,7 +212,7 @@ public class AuthServiceImpl implements AuthService {
                     .state(request.getState())
                     .country(request.getCountry())
                     .postalCode(request.getPostalCode())
-                    .preferredCurrency(request.getCurrency())
+                    .preferredCurrency(preferredCurrency)
                     .build());
 
             farmPort.assignMaster(farmId, master.getId());
@@ -209,7 +236,8 @@ public class AuthServiceImpl implements AuthService {
                     refreshTokenService.issue(master.getId()),
                     jwtUtil.getAccessTtlSeconds(),
                     master.getEmail(), master.getUsername(), master.getRole(),
-                    master.getFarmId(), request.getFarmName(), master.getPreferredCurrency());
+                    master.getFarmId(), request.getFarmName(),
+                    normalizeCurrencyForResponse(master.getPreferredCurrency()));
         } catch (DataIntegrityViolationException e) {
             throw new BusinessException("Email, username or farm name is already taken");
         }
